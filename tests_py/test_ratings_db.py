@@ -250,6 +250,30 @@ class TestRatingsDb(unittest.TestCase):
                     photos, pixcake_db_root="NONE", pixpretty_db_root=str(root / "pixpretty")
                 )
 
+    def test_discovery_skips_cache_and_previews_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photos = root / "2026"
+            photos.mkdir()
+            (photos / "Cache" / "sub").mkdir(parents=True)
+            (photos / "Cache" / "sub" / "ignored.luminarneo").write_bytes(b"")
+            (photos / "Lightroom Catalog Previews.lrdata" / "sub").mkdir(parents=True)
+            (photos / "Lightroom Catalog Previews.lrdata" / "sub" / "ignored.cocatalogdb").write_bytes(b"")
+
+            c1_cat = root / "Capture One Catalog" / "Real.cocatalogdb"
+            c1_cat.parent.mkdir(parents=True)
+            c1_cat.write_bytes(b"")
+            lum_cat = root / "Luminar Neo Catalog" / "Real.luminarneo"
+            lum_cat.parent.mkdir(parents=True)
+            lum_cat.write_bytes(b"")
+
+            c1_found = ratings_db.resolve_capture_one_paths(photos)
+            lum_found = ratings_db.resolve_luminar_paths(photos)
+            self.assertIn(c1_cat, c1_found)
+            self.assertIn(lum_cat, lum_found)
+            self.assertFalse(any("Previews.lrdata" in str(p) or "Cache" in str(p) for p in c1_found))
+            self.assertFalse(any("Previews.lrdata" in str(p) or "Cache" in str(p) for p in lum_found))
+
 
 if __name__ == "__main__":
     unittest.main()

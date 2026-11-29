@@ -4,7 +4,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QPoint, QSize, Qt, QThreadPool
+from PySide6.QtCore import QDate, QPoint, QSize, Qt, QThreadPool, QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -107,12 +107,13 @@ class MainWindow(QMainWindow):
         self._thumb_specs: list[tuple[Path, tuple[Path, ...]]] = []
         self._thumb_requested_rows: set[int] = set()
 
+        self._closing = False
         self.setStyleSheet(MINIMAL_STYLESHEET)
         self.resize(1120, 740)
         self._build_ui()
         self._apply_translations()
-        self._refresh_env_and_dbs()
-        self._refresh_backup_list()
+        self._render_env_labels()
+        QTimer.singleShot(0, self._initial_async_refresh)
 
     @property
     def _stale(self) -> bool:
@@ -474,6 +475,7 @@ class MainWindow(QMainWindow):
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
     def closeEvent(self, event) -> None:  # noqa: N802
+        self._closing = True
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(2000)
@@ -628,6 +630,12 @@ class MainWindow(QMainWindow):
                 self._populate_rollback_views(self._rollback_plan)
             else:
                 self._clear_preview_views()
+
+    def _initial_async_refresh(self) -> None:
+        if self._closing:
+            return
+        self._refresh_env_and_dbs()
+        self._refresh_backup_list()
 
     def _refresh_env_and_dbs(self) -> None:
         self.exiftool_path = exif_bridge.resolve_exiftool_path(self.project_root)

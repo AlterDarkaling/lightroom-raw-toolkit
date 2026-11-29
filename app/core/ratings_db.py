@@ -62,73 +62,144 @@ def resolve_lr_catalog_path(photo_root: Path | None) -> Path | None:
     return None
 
 
-def _glob_depth(root: Path, pattern: str, max_depth: int = 2) -> list[Path]:
+_SKIP_SCAN_TOKENS = (
+    "backup",
+    "backups",
+    "cache",
+    "caches",
+    "previews",
+    "preview",
+    "thumbnail",
+    ".lrdata",
+    ".git",
+    "__pycache__",
+    "node_modules",
+)
+
+
+def _should_skip_scan_dir(dir_name_lower: str) -> bool:
+    return any(tok in dir_name_lower for tok in _SKIP_SCAN_TOKENS)
+
+
+def _scan_ext_depth(
+    root: Path, suffixes: tuple[str, ...], max_depth: int = 2
+) -> list[Path]:
     hits: list[Path] = []
     if not root.is_dir():
         return hits
 
-    def _walk(cur: Path, depth: int) -> None:
+    def _walk(cur: str, depth: int) -> None:
         if depth > max_depth:
             return
         try:
-            entries = list(cur.iterdir())
+            with os.scandir(cur) as it:
+                for entry in it:
+                    nl = entry.name.lower()
+                    if entry.is_file(follow_symlinks=False):
+                        if nl.endswith(suffixes):
+                            hits.append(Path(entry.path))
+                    elif depth < max_depth and entry.is_dir(follow_symlinks=False):
+                        if _should_skip_scan_dir(nl):
+                            continue
+                        _walk(entry.path, depth + 1)
         except OSError:
             return
-        for entry in entries:
-            if entry.is_file() and entry.match(pattern):
-                hits.append(entry)
-            elif entry.is_dir() and depth < max_depth:
-                _walk(entry, depth + 1)
 
-    _walk(root, 0)
+    _walk(str(root), 0)
     return hits
 
 
+def _scan_named_dbs(root: Path, matcher, max_depth: int = 4) -> list[Path]:
+    hits: list[Path] = []
+    if not root.is_dir():
+        return hits
+
+    def _walk(cur: str, depth: int) -> None:
+        if depth > max_depth:
+            return
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    nl = entry.name.lower()
+                    if entry.is_file(follow_symlinks=False):
+                        if matcher(nl, entry.path):
+                            hits.append(Path(entry.path))
+                    elif depth < max_depth and entry.is_dir(follow_symlinks=False):
+                        if _should_skip_scan_dir(nl):
+                            continue
+                        _walk(entry.path, depth + 1)
+        except OSError:
+            return
+
+    _walk(str(root), 0)
+    return hits
+
+
+def _add_unique_scan_dir(
+    targets: list[tuple[Path, int]], seen_dirs: set[str], directory: Path, depth: int
+) -> None:
+    if not directory.is_dir():
+        return
+    key = os.path.normpath(str(directory)).lower()
+    if key not in seen_dirs:
+        seen_dirs.add(key)
+        targets.append((directory, depth))
+
+
 def resolve_capture_one_paths(photo_root: Path | None) -> list[Path]:
-    search_dirs: list[Path] = []
+    targets: list[tuple[Path, int]] = []
+    seen_dirs: set[str] = set()
     if photo_root and photo_root.is_dir():
-        search_dirs.append(photo_root)
+        _add_unique_scan_dir(targets, seen_dirs, photo_root, 2)
         parent = photo_root.parent
         if parent.is_dir():
-            search_dirs.extend(d for d in parent.glob("Capture One*") if d.is_dir())
+            for d in parent.glob("Capture One*"):
+                _add_unique_scan_dir(targets, seen_dirs, d, 2)
     sp = get_special_dirs()
     for base in (sp["documents"], sp["pictures"]):
         if base.is_dir():
-            search_dirs.extend(d for d in base.glob("Capture One*") if d.is_dir())
+            for d in base.glob("Capture One*"):
+                _add_unique_scan_dir(targets, seen_dirs, d, 2)
 
     seen: set[str] = set()
     found: list[Path] = []
-    for sd in search_dirs:
-        for pat in ("*.cocatalogdb", "*.cosessiondb"):
-            for f in _glob_depth(sd, pat, max_depth=2):
-                if re.search(r"(Backup|Previews)", f.name, re.I) or re.search(r"Backup", str(f.parent), re.I):
-                    continue
-                k = str(f).lower()
-                if k not in seen:
-                    seen.add(k)
-                    found.append(f)
+    for sd, depth in targets:
+        for f in _scan_ext_depth(sd, (".cocatalogdb", ".cosessiondb"), max_depth=depth):
+            if re.search(r"(Backup|Previews|Cache)", f.name, re.I) or re.search(
+                r"(Backup|Previews|Cache)", str(f.parent), re.I
+            ):
+                continue
+            k = str(f).lower()
+            if k not in seen:
+                seen.add(k)
+                found.append(f)
     found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return found[:5]
 
 
 def resolve_luminar_paths(photo_root: Path | None) -> list[Path]:
-    search_dirs: list[Path] = []
+    targets: list[tuple[Path, int]] = []
+    seen_dirs: set[str] = set()
     if photo_root and photo_root.is_dir():
-        search_dirs.append(photo_root)
+        _add_unique_scan_dir(targets, seen_dirs, photo_root, 2)
         parent = photo_root.parent
         if parent.is_dir():
-            search_dirs.append(parent)
-            search_dirs.extend(d for d in parent.glob("Luminar Neo*") if d.is_dir())
+            for d in parent.glob("Luminar Neo*"):
+                _add_unique_scan_dir(targets, seen_dirs, d, 2)
+            _add_unique_scan_dir(targets, seen_dirs, parent, 1)
     sp = get_special_dirs()
     for base in (sp["documents"], sp["pictures"]):
         if base.is_dir():
-            search_dirs.extend(d for d in base.glob("Luminar Neo*") if d.is_dir())
+            for d in base.glob("Luminar Neo*"):
+                _add_unique_scan_dir(targets, seen_dirs, d, 2)
 
     seen: set[str] = set()
     found: list[Path] = []
-    for sd in search_dirs:
-        for f in _glob_depth(sd, "*.luminarneo", max_depth=2):
-            if re.search(r"(Backup|Cache)", f.name, re.I) or re.search(r"(Backup|Cache)", str(f.parent), re.I):
+    for sd, depth in targets:
+        for f in _scan_ext_depth(sd, (".luminarneo",), max_depth=depth):
+            if re.search(r"(Backup|Cache|Previews)", f.name, re.I) or re.search(
+                r"(Backup|Cache|Previews)", str(f.parent), re.I
+            ):
                 continue
             k = str(f).lower()
             if k not in seen:
@@ -154,14 +225,11 @@ def resolve_pixcake_db_paths(pixcake_db_root: str | None = None) -> list[Path]:
     seen: set[str] = set()
     found: list[Path] = []
     for r in roots:
-        if not r.is_dir():
-            continue
-        for f in r.rglob("project.db"):
-            if f.is_file():
-                k = str(f).lower()
-                if k not in seen:
-                    seen.add(k)
-                    found.append(f)
+        for f in _scan_named_dbs(r, lambda nl, _p: nl == "project.db", max_depth=4):
+            k = str(f).lower()
+            if k not in seen:
+                seen.add(k)
+                found.append(f)
     found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     return found
 
@@ -181,13 +249,11 @@ def resolve_pixpretty_db_paths(pixpretty_db_root: str | None = None) -> list[Pat
     seen: set[str] = set()
     found: list[Path] = []
     for r in roots:
-        if not r.is_dir():
-            continue
-        for f in r.rglob("projects*.db"):
-            if not f.is_file():
-                continue
-            if re.search(r"(-wal|-shm|backup)", f.name, re.I) or re.search(r"backup", str(f.parent), re.I):
-                continue
+        for f in _scan_named_dbs(
+            r,
+            lambda nl, _p: nl.startswith("projects") and nl.endswith(".db") and "-wal" not in nl and "-shm" not in nl,
+            max_depth=4,
+        ):
             k = str(f).lower()
             if k not in seen:
                 seen.add(k)

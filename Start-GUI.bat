@@ -11,7 +11,7 @@ for /f "delims=" %%P in ('where python.exe 2^>nul') do (
     if errorlevel 1 (
         if not defined FIRST_PY set "FIRST_PY=%%P"
         if not defined PYW (
-            "%%P" -c "import PySide6, PIL, send2trash" >nul 2>&1
+            "%%P" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('PySide6','PIL','send2trash')) else 1)" >nul 2>&1
             if not errorlevel 1 (
                 if exist "%%~dpPpythonw.exe" (set "PYW=%%~dpPpythonw.exe") else (set "PYW=%%P")
             )
@@ -24,7 +24,7 @@ if not defined PYW (
         if exist "%%D\python.exe" (
             if not defined FIRST_PY set "FIRST_PY=%%D\python.exe"
             if not defined PYW (
-                "%%D\python.exe" -c "import PySide6, PIL, send2trash" >nul 2>&1
+                "%%D\python.exe" -c "import importlib.util as u, sys; sys.exit(0 if all(u.find_spec(m) for m in ('PySide6','PIL','send2trash')) else 1)" >nul 2>&1
                 if not errorlevel 1 (
                     if exist "%%D\pythonw.exe" (set "PYW=%%D\pythonw.exe") else (set "PYW=%%D\python.exe")
                 )
