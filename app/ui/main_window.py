@@ -154,7 +154,10 @@ class MainWindow(QMainWindow):
         self.btn_install_et.clicked.connect(self._install_exiftool)
 
         self.cmb_theme_mode = QComboBox(self)
-        self.cmb_theme_mode.setMinimumWidth(112)
+        self.cmb_theme_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_theme_mode.setMinimumContentsLength(8)
+        self.cmb_theme_mode.setMinimumWidth(118)
+        self.cmb_theme_mode.setMaximumWidth(148)
         for m_key in theme.THEME_MODES:
             self.cmb_theme_mode.addItem("", m_key)
         idx_mode = max(0, self.cmb_theme_mode.findData(self.theme_mode))
@@ -162,7 +165,10 @@ class MainWindow(QMainWindow):
         self.cmb_theme_mode.currentIndexChanged.connect(self._on_theme_changed)
 
         self.cmb_theme_accent = QComboBox(self)
-        self.cmb_theme_accent.setMinimumWidth(118)
+        self.cmb_theme_accent.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_theme_accent.setMinimumContentsLength(8)
+        self.cmb_theme_accent.setMinimumWidth(122)
+        self.cmb_theme_accent.setMaximumWidth(152)
         for a_key in theme.ACCENT_PRESETS:
             self.cmb_theme_accent.addItem("", a_key)
         idx_acc = max(0, self.cmb_theme_accent.findData(self.theme_accent))
@@ -759,11 +765,13 @@ class MainWindow(QMainWindow):
 
     def _render_env_labels(self) -> None:
         if self.exiftool_path:
-            self.lbl_exif_status.setText(self._tr("ExifStatusOk", str(self.exiftool_path)))
+            self.lbl_exif_status.setText(self._tr("ExifStatusOk", self.exiftool_path.name))
+            self.lbl_exif_status.setToolTip(str(self.exiftool_path))
             self.lbl_exif_status.setProperty("ok", "true")
             self.btn_install_et.hide()
         else:
             self.lbl_exif_status.setText(self._tr("ExifStatusMissing"))
+            self.lbl_exif_status.setToolTip("")
             self.lbl_exif_status.setProperty("ok", "false")
             self.btn_install_et.show()
         st = self.lbl_exif_status.style()
