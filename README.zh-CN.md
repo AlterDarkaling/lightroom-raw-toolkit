@@ -37,17 +37,21 @@
 
 ## 快速上手
 
-### 方式 A：极简桌面预览版（跨平台 Windows / macOS）
+### 方式 A：极简桌面端 GUI（跨平台 Windows / macOS，下载即用）
 
-支持拖拽照片文件夹、直接看缩略图确认待删照片、按文件夹/单张取消勾选，以及一键安装 ExifTool（独立 `.exe` / `.dmg` 安装包将在下一阶段提供）。
+内置现代暗房外观（自动跟随系统深浅、纯粹黑白与 5 种常见配色）、拖拽照片目录、直接看缩略图确认待删照片、按文件夹/单张取消勾选，以及定制暗房快门星标图标。
 
-1. 安装 Python 3.10+ 依赖（仅需一次）：
+1. **下载免安装独立包（推荐，无需配置 Python）**：
+   - 前往 [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases) 下载对应平台包：
+     - **Windows 绿色版**：下载 `LightroomRawToolkit-win-x64.zip` 解压后直接双击 **`LightroomRawToolkit.exe`**（已内置 ExifTool，开箱即用）
+     - **macOS 版**：下载 `LightroomRawToolkit-macos-*.dmg` 将 **`LightroomRawToolkit.app`** 拖入应用程序（若提示缺 ExifTool，终端执行 `brew install exiftool` 即可）
+2. **或从源码运行 / 本地构建**：
    ```bash
    pip install -r requirements-gui.txt
    ```
-2. 启动桌面界面：
-   - **Windows**：双击 **`Start-GUI.bat`**（或把照片目录拖到 `Start-GUI.bat` 图标上）
+   - **Windows**：双击 **`Start-GUI.bat`**（或把照片目录拖到 `Start-GUI.bat` 上）
    - **macOS**：双击 **`Start-GUI.command`**（或在终端运行 `python3 -m app.main`）
+   - 本地打包脚本：`scripts\Build-WindowsGui.ps1`（Windows）/ `bash scripts/build_macos_gui.sh`（macOS）
 3. 点击 **“1. 扫描并预览”** 查看分组统计与缩略图（双击缩略图可放大核对），确认无误后再点执行。
 
 > macOS 说明：Lightroom、Capture One、相机机身/XMP 元数据与系统废纸篓已完成跨平台适配；像素蛋糕、影像之匠、Luminar Neo 在 macOS 上的客户端目录为实验性兼容。

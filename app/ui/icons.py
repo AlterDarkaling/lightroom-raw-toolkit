@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
@@ -35,9 +36,24 @@ DARKROOM_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 
 """
 
 
+def _resolve_assets_dir(assets_dir: Path | None = None) -> Path:
+    if assets_dir is not None:
+        return Path(assets_dir)
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            cand = Path(meipass) / "app" / "assets"
+            if cand.is_dir():
+                return cand
+        exe_assets = Path(sys.executable).resolve().parent / "app" / "assets"
+        if exe_assets.is_dir():
+            return exe_assets
+    return ASSETS_DIR
+
+
 def resolve_app_icon_path(assets_dir: Path | None = None) -> Path | None:
-    d = Path(assets_dir) if assets_dir else ASSETS_DIR
-    for name in ("app_icon.ico", "app_icon.png", "app_icon.svg"):
+    d = _resolve_assets_dir(assets_dir)
+    for name in ("app_icon.ico", "app_icon.png", "app_icon.icns", "app_icon.svg"):
         p = d / name
         if p.is_file():
             return p
@@ -99,7 +115,7 @@ def render_darkroom_icon_pixmap(size: int = 256) -> QPixmap:
 
 def load_app_icon(assets_dir: Path | None = None) -> QIcon:
     """Load pre-rendered multi-resolution app icon, falling back cleanly to QPainter."""
-    d = Path(assets_dir) if assets_dir else ASSETS_DIR
+    d = _resolve_assets_dir(assets_dir)
     icon = QIcon()
     ico_p = d / "app_icon.ico"
     png_p = d / "app_icon.png"
@@ -114,8 +130,8 @@ def load_app_icon(assets_dir: Path | None = None) -> QIcon:
     return icon
 
 
-def generate_icon_assets(assets_dir: Path | None = None) -> tuple[Path, Path, Path]:
-    """Generate canonical SVG, 512px PNG, and multi-size Windows ICO assets via Pillow supersampling."""
+def generate_icon_assets(assets_dir: Path | None = None) -> tuple[Path, Path, Path, Path]:
+    """Generate canonical SVG, 512px PNG, Windows ICO, and macOS ICNS assets via Pillow supersampling."""
     from PIL import Image, ImageDraw
 
     d = Path(assets_dir) if assets_dir else ASSETS_DIR
@@ -123,6 +139,7 @@ def generate_icon_assets(assets_dir: Path | None = None) -> tuple[Path, Path, Pa
     svg_path = d / "app_icon.svg"
     png_path = d / "app_icon.png"
     ico_path = d / "app_icon.ico"
+    icns_path = d / "app_icon.icns"
     svg_path.write_text(DARKROOM_ICON_SVG, encoding="utf-8")
 
     # Supersample at 1024x1024 then downsample with LANCZOS for crisp anti-aliased edges
@@ -164,9 +181,10 @@ def generate_icon_assets(assets_dir: Path | None = None) -> tuple[Path, Path, Pa
         format="ICO",
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
-    return svg_path, png_path, ico_path
+    master.save(icns_path, format="ICNS")
+    return svg_path, png_path, ico_path, icns_path
 
 
 if __name__ == "__main__":
-    s, p, i = generate_icon_assets()
-    print(f"Generated: {s}, {p}, {i}")
+    s, p, i, ic = generate_icon_assets()
+    print(f"Generated: {s}, {p}, {i}, {ic}")

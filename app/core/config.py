@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 VALID_THEME_MODES = ("auto", "light", "dark")
@@ -8,7 +9,15 @@ VALID_THEME_ACCENTS = ("mono", "cobalt", "emerald", "amber", "violet", "coral")
 
 
 def resolve_project_root(start_dir: Path | None = None) -> Path:
-    """Resolve toolkit root directory containing lib/, scripts/, or app/."""
+    """Resolve toolkit root directory for config/logs/backups (frozen-safe)."""
+    if start_dir is None and getattr(sys, "frozen", False):
+        exe_path = Path(sys.executable).resolve()
+        if sys.platform == "darwin" and ".app/Contents/MacOS" in exe_path.as_posix():
+            app_support = Path.home() / "Library" / "Application Support" / "LightroomRawToolkit"
+            app_support.mkdir(parents=True, exist_ok=True)
+            return app_support
+        return exe_path.parent
+
     cur = Path(start_dir).resolve() if start_dir else Path(__file__).resolve().parents[2]
     for candidate in (cur, cur.parent, cur.parent.parent):
         if (candidate / "app" / "core").is_dir() or (candidate / "lib" / "PhotoMetaCommon.ps1").is_file():

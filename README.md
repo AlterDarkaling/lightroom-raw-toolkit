@@ -37,17 +37,21 @@ A safe, **Recycle-Bin-first** Windows toolkit for photographers who shoot **RAW 
 
 ## Quick Start
 
-### Option A: Minimalist Desktop Preview GUI (Cross-platform Windows / macOS)
+### Option A: Minimalist Desktop GUI (Cross-platform Windows / macOS)
 
-Supports folder drag-and-drop, visual photo thumbnail previews, per-folder/per-file unchecking before execution, and inline ExifTool setup (standalone `.exe` / `.dmg` installers coming in Stage 2).
+Features Modern Darkroom themes (Auto system Light/Dark, Pure Mono B/W & 5 accent colors), folder drag-and-drop, visual photo thumbnail previews, per-folder/per-file unchecking before execution, and built-in ExifTool support.
 
-1. Install Python 3.10+ UI dependencies (one-time):
+1. **Download & Run (Zero setup)**:
+   - Grab the latest build from [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases):
+     - **Windows**: `LightroomRawToolkit-win-x64.zip` — extract and double-click **`LightroomRawToolkit.exe`** (ExifTool bundled!)
+     - **macOS**: `LightroomRawToolkit-macos-*.dmg` — drag **`LightroomRawToolkit.app`** to Applications (install ExifTool via `brew install exiftool` if needed)
+2. **Or run from source**:
    ```bash
    pip install -r requirements-gui.txt
    ```
-2. Launch the desktop window:
    - **Windows**: Double-click **`Start-GUI.bat`** (or drop a photo folder onto it)
    - **macOS**: Double-click **`Start-GUI.command`** (or run `python3 -m app.main`)
+   - Local packaging: `scripts\Build-WindowsGui.ps1` (Windows) / `bash scripts/build_macos_gui.sh` (macOS)
 3. Click **Scan & Preview (Read-Only)**, review folder totals & thumbnails (double-click any item for larger preview), then confirm execution.
 
 > macOS note: Lightroom, Capture One, camera/XMP metadata, and macOS Trash are first-class; PixCake, PixPretty, and Luminar Neo macOS local DB paths are marked experimental until verified on live macOS installs.

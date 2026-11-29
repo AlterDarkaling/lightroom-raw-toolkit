@@ -37,11 +37,22 @@ def resolve_exiftool_path(project_root: Path, explicit_path: str | None = None) 
         return p if p.is_file() else None
 
     exe_name = "exiftool.exe" if os.name == "nt" else "exiftool"
-    candidates: list[Path] = [
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.extend([Path(meipass) / "tools" / exe_name, Path(meipass) / exe_name])
+        candidates.extend([
+            exe_dir / "tools" / exe_name,
+            exe_dir / exe_name,
+            exe_dir.parent / "Resources" / "tools" / exe_name,
+        ])
+    candidates.extend([
         Path(project_root) / "tools" / exe_name,
         Path(project_root) / exe_name,
         Path(project_root).parent / exe_name,
-    ]
+    ])
     if os.name == "nt":
         candidates.append(Path(project_root) / "tools" / "exiftool(-k).exe")
     else:

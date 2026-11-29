@@ -85,6 +85,27 @@ class TestPlatformAndConfig(unittest.TestCase):
             text = log_path.read_text(encoding="utf-8")
             self.assertIn("中文日志", text)
 
+    def test_resolve_project_root_frozen_portable_and_macos_bundle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            app_dir = Path(tmp) / "PortableApp"
+            app_dir.mkdir(parents=True)
+            fake_exe = app_dir / "LightroomRawToolkit.exe"
+            with mock.patch.object(sys, "frozen", True, create=True), \
+                 mock.patch.object(sys, "executable", str(fake_exe)), \
+                 mock.patch.object(sys, "platform", "win32"):
+                self.assertEqual(config.resolve_project_root(), app_dir.resolve())
+
+            mac_bundle_exe = Path(tmp) / "LightroomRawToolkit.app" / "Contents" / "MacOS" / "LightroomRawToolkit"
+            mac_home = Path(tmp) / "MacHome"
+            mac_home.mkdir(parents=True)
+            with mock.patch.object(sys, "frozen", True, create=True), \
+                 mock.patch.object(sys, "executable", str(mac_bundle_exe)), \
+                 mock.patch.object(sys, "platform", "darwin"), \
+                 mock.patch("pathlib.Path.home", return_value=mac_home):
+                resolved = config.resolve_project_root()
+                self.assertEqual(resolved, mac_home / "Library" / "Application Support" / "LightroomRawToolkit")
+                self.assertTrue(resolved.is_dir())
+
 
 if __name__ == "__main__":
     unittest.main()

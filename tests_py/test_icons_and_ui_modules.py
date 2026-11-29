@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 from PySide6.QtWidgets import QApplication
@@ -37,11 +38,13 @@ class TestIconsAndUiModules(unittest.TestCase):
         svg_p = assets_dir / "app_icon.svg"
         png_p = assets_dir / "app_icon.png"
         ico_p = assets_dir / "app_icon.ico"
+        icns_p = assets_dir / "app_icon.icns"
 
         self.assertTrue(svg_p.is_file())
         self.assertIn("<svg", svg_p.read_text(encoding="utf-8"))
         self.assertTrue(png_p.is_file())
         self.assertTrue(ico_p.is_file())
+        self.assertTrue(icns_p.is_file())
 
         with Image.open(ico_p) as im:
             sizes = im.info.get("sizes") or set()
@@ -52,6 +55,16 @@ class TestIconsAndUiModules(unittest.TestCase):
         qicon = icons.load_app_icon()
         self.assertFalse(qicon.isNull())
         self.assertFalse(qicon.pixmap(32, 32).isNull())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            import sys
+            meipass = Path(tmp) / "_internal"
+            custom_assets = meipass / "app" / "assets"
+            custom_assets.mkdir(parents=True)
+            (custom_assets / "app_icon.ico").write_bytes(ico_p.read_bytes())
+            with mock.patch.object(sys, "frozen", True, create=True), \
+                 mock.patch.object(sys, "_MEIPASS", str(meipass), create=True):
+                self.assertEqual(icons.resolve_app_icon_path(), custom_assets / "app_icon.ico")
 
     def test_modular_ui_boundaries_and_compact_two_tier_header(self) -> None:
         mw_lines = len(

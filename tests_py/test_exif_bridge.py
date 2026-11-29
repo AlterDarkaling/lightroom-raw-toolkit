@@ -1,7 +1,9 @@
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -88,6 +90,19 @@ class TestExifBridge(unittest.TestCase):
             self.assertEqual(rmap[jpg], 3)
             self.assertEqual(rmap[dk_xmp], 1)
             self.assertEqual(rmap[dk_rej], 0)
+
+    def test_resolve_exiftool_path_in_frozen_meipass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            meipass = root / "_internal"
+            exe_name = "exiftool.exe" if os.name == "nt" else "exiftool"
+            bundled_et = meipass / "tools" / exe_name
+            bundled_et.parent.mkdir(parents=True)
+            bundled_et.write_bytes(b"et")
+            with mock.patch.object(sys, "frozen", True, create=True), \
+                 mock.patch.object(sys, "_MEIPASS", str(meipass), create=True), \
+                 mock.patch.object(sys, "executable", str(root / "App.exe")):
+                self.assertEqual(exif_bridge.resolve_exiftool_path(root / "app_data"), bundled_et)
 
 
 if __name__ == "__main__":

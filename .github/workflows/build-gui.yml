@@ -1,0 +1,110 @@
+name: Build Cross-Platform Desktop GUI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows Portable Zip (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install GUI & packaging dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-gui.txt pyinstaller
+
+      - name: Run PowerShell regression suite
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File tests\Run-Tests.ps1
+
+      - name: Run Python unit & UI smoke tests
+        shell: powershell
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m unittest discover -s tests_py -v
+
+      - name: Install official Windows ExifTool into tools/
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Install-ExifTool.ps1
+
+      - name: Build Windows portable zip and verify .exe
+        shell: powershell
+        env:
+          LRT_VERSION: ${{ github.ref_name }}
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Build-WindowsGui.ps1 -PythonExe python
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightroomRawToolkit-win-x64
+          path: dist/LightroomRawToolkit-win-x64.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS App Bundle & DMG
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install ExifTool via Homebrew
+        run: brew install exiftool
+
+      - name: Install GUI & packaging dependencies
+        run: |
+          python3 -m pip install --upgrade pip
+          pip3 install -r requirements-gui.txt pyinstaller
+
+      - name: Run Python unit & UI smoke tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 -m unittest discover -s tests_py -v
+
+      - name: Build macOS .app and .dmg
+        env:
+          LRT_VERSION: ${{ github.ref_name }}
+        run: |
+          bash scripts/build_macos_gui.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightroomRawToolkit-macos
+          path: dist/LightroomRawToolkit-macos-*.dmg
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Create Release and attach builds
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*
