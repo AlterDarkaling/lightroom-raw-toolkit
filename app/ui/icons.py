@@ -182,7 +182,56 @@ def generate_icon_assets(assets_dir: Path | None = None) -> tuple[Path, Path, Pa
         sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
     )
     master.save(icns_path, format="ICNS")
+    generate_ui_control_assets(d)
     return svg_path, png_path, ico_path, icns_path
+
+
+def generate_ui_control_assets(assets_dir: Path | None = None) -> dict[str, Path]:
+    """Generate crisp supersampled PNG icons for QSS controls (chevrons & checkmarks)."""
+    from PIL import Image, ImageDraw
+
+    d = Path(assets_dir) if assets_dir else ASSETS_DIR
+    d.mkdir(parents=True, exist_ok=True)
+    out: dict[str, Path] = {}
+
+    def _save_chevron(name: str, rgba: tuple[int, int, int, int], point_up: bool) -> None:
+        sz = 96
+        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        pts = [(22, 60), (48, 34), (74, 60)] if point_up else [(22, 36), (48, 62), (74, 36)]
+        draw.line(pts, fill=rgba, width=10, joint="curve")
+        # Round end-caps cleanly
+        for px, py in (pts[0], pts[-1]):
+            draw.ellipse([px - 5, py - 5, px + 5, py + 5], fill=rgba)
+        p = d / name
+        img.resize((24, 24), Image.Resampling.LANCZOS).save(p, format="PNG")
+        out[name] = p
+
+    def _save_check(name: str, rgba: tuple[int, int, int, int]) -> None:
+        sz = 96
+        img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        pts = [(22, 50), (41, 69), (74, 29)]
+        draw.line(pts, fill=rgba, width=12, joint="curve")
+        for px, py in (pts[0], pts[-1]):
+            draw.ellipse([px - 6, py - 6, px + 6, py + 6], fill=rgba)
+        p = d / name
+        img.resize((24, 24), Image.Resampling.LANCZOS).save(p, format="PNG")
+        out[name] = p
+
+    _save_chevron("ui_chevron_down_dark.png", (64, 64, 74, 255), point_up=False)
+    _save_chevron("ui_chevron_down_light.png", (212, 212, 222, 255), point_up=False)
+    _save_chevron("ui_chevron_up_dark.png", (64, 64, 74, 255), point_up=True)
+    _save_chevron("ui_chevron_up_light.png", (212, 212, 222, 255), point_up=True)
+    _save_check("ui_check_white.png", (255, 255, 255, 255))
+    _save_check("ui_check_dark.png", (18, 18, 21, 255))
+    return out
+
+
+def resolve_ui_asset_url(filename: str, assets_dir: Path | None = None) -> str:
+    """Return forward-slash file path usable in Qt QSS url(...) rules."""
+    p = _resolve_assets_dir(assets_dir) / filename
+    return p.as_posix()
 
 
 if __name__ == "__main__":

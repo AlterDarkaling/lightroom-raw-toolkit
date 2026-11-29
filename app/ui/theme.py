@@ -7,6 +7,8 @@ from string import Template
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
 
+from app.ui import icons
+
 THEME_MODES = ("auto", "light", "dark")
 
 # Polarity-aware accent presets: (light_accent, light_hover, light_fg, light_soft,
@@ -131,6 +133,9 @@ class ThemeSpec:
     warn_fg: str
     warn_border: str
     lightbox_frame_bg: str
+    arrow_down_url: str
+    arrow_up_url: str
+    check_url: str
 
 
 def polarity_from_qt_scheme(scheme: Qt.ColorScheme) -> str | None:
@@ -185,6 +190,7 @@ def build_theme_spec(
     pal = ACCENT_PRESETS[acc_key]
 
     if pol == "dark":
+        check_asset = "ui_check_white.png" if pal["d_fg"].upper() == "#FFFFFF" else "ui_check_dark.png"
         return ThemeSpec(
             polarity="dark",
             accent_key=acc_key,
@@ -198,7 +204,7 @@ def build_theme_spec(
             border_strong="#3E3E48",
             text_primary="#F1F1F3",
             text_muted="#94949F",
-            text_disabled="#5B5B66",
+            text_disabled="#7B7B8A",
             accent=pal["d_acc"],
             accent_hover=pal["d_hov"],
             accent_fg=pal["d_fg"],
@@ -221,8 +227,12 @@ def build_theme_spec(
             warn_fg="#E5C07B",
             warn_border="#4A3B1E",
             lightbox_frame_bg="#0B0B0D",
+            arrow_down_url=icons.resolve_ui_asset_url("ui_chevron_down_light.png"),
+            arrow_up_url=icons.resolve_ui_asset_url("ui_chevron_up_light.png"),
+            check_url=icons.resolve_ui_asset_url(check_asset),
         )
 
+    check_asset = "ui_check_white.png" if pal["l_fg"].upper() == "#FFFFFF" else "ui_check_dark.png"
     return ThemeSpec(
         polarity="light",
         accent_key=acc_key,
@@ -259,6 +269,9 @@ def build_theme_spec(
         warn_fg="#854D0E",
         warn_border="#FDE68A",
         lightbox_frame_bg="#18181B",
+        arrow_down_url=icons.resolve_ui_asset_url("ui_chevron_down_dark.png"),
+        arrow_up_url=icons.resolve_ui_asset_url("ui_chevron_up_dark.png"),
+        check_url=icons.resolve_ui_asset_url(check_asset),
     )
 
 
@@ -307,15 +320,21 @@ QLineEdit, QSpinBox, QDateEdit, QComboBox {
     border: 1px solid $border;
     border-radius: 7px;
     padding: 5px 9px;
-    min-height: 20px;
+    min-height: 22px;
     selection-background-color: $accent;
     selection-color: $accent_fg;
+}
+QComboBox {
+    padding: 5px 28px 5px 10px;
+}
+QSpinBox, QDateEdit {
+    padding: 5px 26px 5px 9px;
 }
 QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus {
     border: 1px solid $accent;
 }
 QDateEdit::drop-down {
-    subcontrol-origin: padding;
+    subcontrol-origin: border;
     subcontrol-position: top right;
     width: 24px;
     border-left: 1px solid $border;
@@ -326,13 +345,40 @@ QDateEdit::drop-down {
 QDateEdit::drop-down:hover {
     background-color: $accent_soft_bg;
 }
-QSpinBox::up-button, QSpinBox::down-button {
-    width: 18px;
+QDateEdit::down-arrow {
+    image: url($arrow_down_url);
+    width: 11px;
+    height: 11px;
+}
+QSpinBox::up-button {
+    subcontrol-origin: border;
+    subcontrol-position: top right;
+    width: 20px;
     border-left: 1px solid $border;
+    border-top-right-radius: 6px;
+    background-color: $bg_elevated;
+}
+QSpinBox::down-button {
+    subcontrol-origin: border;
+    subcontrol-position: bottom right;
+    width: 20px;
+    border-left: 1px solid $border;
+    border-top: 1px solid $border;
+    border-bottom-right-radius: 6px;
     background-color: $bg_elevated;
 }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {
     background-color: $accent_soft_bg;
+}
+QSpinBox::up-arrow {
+    image: url($arrow_up_url);
+    width: 9px;
+    height: 9px;
+}
+QSpinBox::down-arrow {
+    image: url($arrow_down_url);
+    width: 9px;
+    height: 9px;
 }
 QCalendarWidget QWidget {
     background-color: $bg_surface;
@@ -369,8 +415,16 @@ QCalendarWidget QAbstractItemView {
     outline: none;
 }
 QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
     border: none;
-    width: 22px;
+    width: 24px;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    image: url($arrow_down_url);
+    width: 11px;
+    height: 11px;
 }
 QComboBox QAbstractItemView {
     background-color: $bg_surface;
@@ -538,9 +592,50 @@ QGroupBox::title {
     font-size: 12px;
 }
 QCheckBox, QRadioButton {
-    spacing: 7px;
+    spacing: 8px;
     color: $text_primary;
-    padding: 2px 0;
+    padding: 3px 0;
+}
+QCheckBox::indicator, QTableWidget::indicator {
+    width: 15px;
+    height: 15px;
+    border: 1.5px solid $border_strong;
+    border-radius: 4px;
+    background-color: $bg_surface;
+}
+QCheckBox::indicator:hover, QTableWidget::indicator:hover {
+    border-color: $accent;
+}
+QCheckBox::indicator:checked, QTableWidget::indicator:checked {
+    background-color: $accent;
+    border-color: $accent;
+    image: url($check_url);
+}
+QCheckBox::indicator:disabled, QTableWidget::indicator:disabled {
+    background-color: $bg_elevated;
+    border-color: $border;
+}
+QRadioButton::indicator {
+    width: 14px;
+    height: 14px;
+    border: 1.5px solid $border_strong;
+    border-radius: 8px;
+    background-color: $bg_surface;
+}
+QRadioButton::indicator:hover {
+    border-color: $accent;
+}
+QRadioButton::indicator:checked {
+    border: 1.5px solid $accent;
+    border-radius: 8px;
+    background-color: qradialgradient(
+        cx: 0.5, cy: 0.5, radius: 0.5,
+        fx: 0.5, fy: 0.5,
+        stop: 0 $accent,
+        stop: 0.46 $accent,
+        stop: 0.56 $bg_surface,
+        stop: 1.0 $bg_surface
+    );
 }
 QTableWidget {
     background-color: $bg_surface;
@@ -580,29 +675,10 @@ QListWidget#ThumbGrid {
     background-color: $bg_input;
     padding: 4px;
 }
-QListWidget#ThumbGrid::item {
-    background-color: $thumb_card_bg;
-    border: 1px solid $border;
-    border-radius: 7px;
-    padding: 4px;
-    margin: 2px;
-    color: $text_primary;
-    font-size: 11px;
-}
-QListWidget#ThumbGrid::item:hover {
-    border-color: $border_strong;
-    background-color: $bg_elevated;
-}
-QListWidget#ThumbGrid::item:selected {
-    border: 1.5px solid $accent;
-    background-color: $accent_soft_bg;
-    color: $text_primary;
-}
 QLabel#SummaryCard {
     background-color: $bg_surface;
     color: $text_primary;
-    border: 1px solid $border;
-    border-left: 3px solid $accent;
+    border: 1px solid $border_strong;
     border-radius: 8px;
     padding: 9px 13px;
     font-weight: 600;

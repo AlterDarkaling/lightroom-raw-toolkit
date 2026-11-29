@@ -68,7 +68,7 @@ class CleanTab(WorkflowTab):
         self.date_clean_cutoff = QDateEdit(card_when)
         self.date_clean_cutoff.setCalendarPopup(True)
         self.date_clean_cutoff.setDisplayFormat("yyyy-MM-dd")
-        self.date_clean_cutoff.setMinimumWidth(122)
+        self.date_clean_cutoff.setMinimumWidth(142)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
         date_row.addWidget(self.rad_clean_date, stretch=1)
         date_row.addWidget(self.date_clean_cutoff)
@@ -92,10 +92,23 @@ class CleanTab(WorkflowTab):
         self.spin_clean_days = QSpinBox(card_when)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        self.spin_clean_days.setMinimumWidth(92)
+        self.spin_clean_days.setMinimumWidth(96)
         rec_row.addWidget(self.rad_clean_recent, stretch=1)
         rec_row.addWidget(self.spin_clean_days)
         when_lay.addLayout(rec_row)
+
+        recent_preset_row = QHBoxLayout()
+        recent_preset_row.setSpacing(6)
+        self.recent_preset_buttons: dict[int, QPushButton] = {}
+        for days in (7, 30, 90, 180):
+            btn = QPushButton(card_when)
+            btn.setObjectName("ChipBtn")
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _c=False, d=days: self._apply_recent_preset(d))
+            recent_preset_row.addWidget(btn)
+            self.recent_preset_buttons[days] = btn
+        recent_preset_row.addStretch(1)
+        when_lay.addLayout(recent_preset_row)
         lay.addWidget(card_when)
 
         # Card 2: Scope & Safety Flags
@@ -119,7 +132,9 @@ class CleanTab(WorkflowTab):
         self._sync_preset_highlights()
 
         self.date_clean_cutoff.dateChanged.connect(lambda _d: self._on_cutoff_edited())
+        self.spin_clean_days.valueChanged.connect(lambda _v: self._on_recent_edited())
         self.rad_clean_date.toggled.connect(lambda _v: self._sync_preset_highlights())
+        self.rad_clean_recent.toggled.connect(lambda _v: self._sync_preset_highlights())
         for sig in (
             self.rad_clean_date.toggled,
             self.rad_clean_recent.toggled,
@@ -135,8 +150,17 @@ class CleanTab(WorkflowTab):
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-days))
         self._sync_preset_highlights()
 
+    def _apply_recent_preset(self, days: int) -> None:
+        self.rad_clean_recent.setChecked(True)
+        self.spin_clean_days.setValue(days)
+        self._sync_preset_highlights()
+
     def _on_cutoff_edited(self) -> None:
         self.rad_clean_date.setChecked(True)
+        self._sync_preset_highlights()
+
+    def _on_recent_edited(self) -> None:
+        self.rad_clean_recent.setChecked(True)
         self._sync_preset_highlights()
 
     def _sync_preset_highlights(self) -> None:
@@ -145,6 +169,10 @@ class CleanTab(WorkflowTab):
         is_date_mode = self.rad_clean_date.isChecked()
         for days, btn in self.date_preset_buttons.items():
             btn.setChecked(is_date_mode and cur == today.addDays(-days))
+        is_recent_mode = self.rad_clean_recent.isChecked()
+        cur_days = self.spin_clean_days.value()
+        for days, btn in self.recent_preset_buttons.items():
+            btn.setChecked(is_recent_mode and cur_days == days)
 
     def retranslate(self, tr: Callable[..., str]) -> None:
         self.lbl_when_title.setText(tr("SectionTimeRange"))
@@ -157,6 +185,9 @@ class CleanTab(WorkflowTab):
         preset_keys = {30: "DatePreset30", 90: "DatePreset90", 180: "DatePreset180", 365: "DatePreset365"}
         for days, btn in self.date_preset_buttons.items():
             btn.setText(tr(preset_keys[days]))
+        recent_keys = {7: "RecentPreset7", 30: "RecentPreset30", 90: "RecentPreset90", 180: "RecentPreset180"}
+        for days, btn in self.recent_preset_buttons.items():
+            btn.setText(tr(recent_keys[days]))
 
     def build_scan_job(self, ctx: ScanContext):
         assert ctx.exiftool_path is not None

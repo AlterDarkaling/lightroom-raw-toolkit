@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
+import time
 from typing import Callable
 
-from PySide6.QtCore import QPoint, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import QModelIndex, QPoint, QRect, QSize, Qt, QThreadPool, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
@@ -16,6 +17,9 @@ from PySide6.QtWidgets import (
     QPushButton,
     QSplitter,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -25,9 +29,149 @@ from PySide6.QtWidgets import (
 from app.core import logger
 from app.core.models import ThumbnailResult
 from app.core.thumbnails import ThumbnailLoader
+from app.ui.theme import ThemeSpec, build_theme_spec
 from app.ui.widgets import LightboxDialog
 from app.ui.workflows import LightboxInfo, PreviewSnapshot
 from app.workers import ThumbSignals, ThumbTask
+
+_ROLE_CHECKED = Qt.ItemDataRole.UserRole + 1
+_ROLE_CHECKABLE = Qt.ItemDataRole.UserRole + 2
+
+
+class ThumbCardDelegate(QStyledItemDelegate):
+    """Darkroom contact-sheet card delegate with crisp accent ring, corner dot, and dimmed excluded state."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._spec: ThemeSpec = build_theme_spec("auto", "mono")
+
+    def set_theme(self, spec: ThemeSpec) -> None:
+        self._spec = spec
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        return QSize(176, 158)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+        spec = self._spec
+        card = option.rect.adjusted(3, 3, -3, -3)
+        raw_checked = index.data(_ROLE_CHECKED)
+        is_checked = True if raw_checked is None else bool(raw_checked)
+        raw_checkable = index.data(_ROLE_CHECKABLE)
+        is_checkable = True if raw_checkable is None else bool(raw_checkable)
+        is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        card_path = QPainterPath()
+        card_path.addRoundedRect(card.x(), card.y(), card.width(), card.height(), 8.0, 8.0)
+
+        bg_color = QColor(spec.thumb_card_bg)
+        painter.fillPath(card_path, bg_color)
+        if is_checked:
+            soft = _parse_rgba(spec.accent_soft_bg, fallback=QColor(spec.accent))
+            if soft.alpha() == 255:
+                soft.setAlpha(28)
+            painter.fillPath(card_path, soft)
+
+        if is_checked:
+            pen = QPen(QColor(spec.accent), 2.0)
+        elif is_hover:
+            pen = QPen(QColor(spec.border_strong), 1.4)
+        else:
+            pen = QPen(QColor(spec.border), 1.0)
+        painter.setPen(pen)
+        painter.drawPath(card_path)
+
+        # Thumbnail image area (top 3:2 viewport)
+        img_box = QRect(card.left() + 6, card.top() + 6, card.width() - 12, card.height() - 46)
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QIcon) and not icon.isNull():
+            pm = icon.pixmap(img_box.size())
+            if not pm.isNull():
+                scaled = pm.scaled(
+                    img_box.size(),
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                px = img_box.left() + (img_box.width() - scaled.width()) // 2
+                py = img_box.top() + (img_box.height() - scaled.height()) // 2
+                if not is_checked:
+                    painter.setOpacity(0.42)
+                painter.drawPixmap(px, py, scaled)
+                painter.setOpacity(1.0)
+        else:
+            ph_path = QPainterPath()
+            ph_path.addRoundedRect(img_box.x(), img_box.y(), img_box.width(), img_box.height(), 5.0, 5.0)
+            painter.fillPath(ph_path, QColor(spec.bg_elevated))
+
+        # Top-right circular status badge dot (replaces clipped native checkboxes)
+        if is_checkable:
+            dot = QRect(card.right() - 22, card.top() + 8, 16, 16)
+            if is_checked:
+                painter.setPen(QPen(QColor(spec.thumb_card_bg), 1.6))
+                painter.setBrush(QColor(spec.accent))
+                painter.drawEllipse(dot)
+                chk_pen = QPen(
+                    QColor(spec.accent_fg),
+                    1.8,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+                painter.setPen(chk_pen)
+                cx, cy = dot.left(), dot.top()
+                painter.drawLine(QPoint(cx + 4, cy + 8), QPoint(cx + 7, cy + 11))
+                painter.drawLine(QPoint(cx + 7, cy + 11), QPoint(cx + 12, cy + 5))
+            else:
+                hollow_fill = QColor(18, 18, 22, 110) if spec.polarity == "dark" else QColor(255, 255, 255, 200)
+                painter.setPen(QPen(QColor(spec.border_strong), 1.4))
+                painter.setBrush(hollow_fill)
+                painter.drawEllipse(dot)
+
+        # Two-line caption below thumbnail (filename + metadata/size) with generous vertical clearance
+        raw_text = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+        title = lines[0] if lines else raw_text
+        subtitle = lines[1] if len(lines) > 1 else ""
+
+        title_rect = QRect(card.left() + 8, card.bottom() - 36, card.width() - 16, 17)
+        title_font = QFont(painter.font())
+        if title_font.pointSizeF() > 8.5:
+            title_font.setPointSizeF(title_font.pointSizeF() - 0.5)
+        title_font.setWeight(QFont.Weight.DemiBold if is_checked else QFont.Weight.Normal)
+        painter.setFont(title_font)
+        painter.setPen(QColor(spec.text_primary if is_checked else spec.text_muted))
+        elided_title = QFontMetrics(title_font).elidedText(title, Qt.TextElideMode.ElideMiddle, title_rect.width())
+        painter.drawText(title_rect, Qt.AlignmentFlag.AlignCenter, elided_title)
+
+        if subtitle:
+            sub_rect = QRect(card.left() + 8, card.bottom() - 19, card.width() - 16, 15)
+            sub_font = QFont(painter.font())
+            sub_font.setPointSizeF(max(7.5, title_font.pointSizeF() - 1.0))
+            sub_font.setWeight(QFont.Weight.Normal)
+            painter.setFont(sub_font)
+            painter.setPen(QColor(spec.text_muted if is_checked else spec.text_disabled))
+            elided_sub = QFontMetrics(sub_font).elidedText(subtitle, Qt.TextElideMode.ElideRight, sub_rect.width())
+            painter.drawText(sub_rect, Qt.AlignmentFlag.AlignCenter, elided_sub)
+        painter.restore()
+
+
+def _parse_rgba(val: str, fallback: QColor) -> QColor:
+    s = (val or "").strip()
+    if s.startswith("rgba(") and s.endswith(")"):
+        parts = [p.strip() for p in s[5:-1].split(",")]
+        if len(parts) == 4:
+            try:
+                r, g, b = int(parts[0]), int(parts[1]), int(parts[2])
+                a_f = float(parts[3])
+                a = int(round(a_f * 255)) if a_f <= 1.0 else int(round(a_f))
+                return QColor(r, g, b, max(0, min(255, a)))
+            except ValueError:
+                pass
+    c = QColor(s)
+    return c if c.isValid() else fallback
 
 
 class PreviewPanel(QWidget):
@@ -51,6 +195,7 @@ class PreviewPanel(QWidget):
         self._thumb_items_by_path: dict[str, QListWidgetItem] = {}
         self._thumb_specs: list[tuple[Path, tuple[Path, ...]]] = []
         self._thumb_requested_rows: set[int] = set()
+        self._last_thumb_click: tuple[str, bool, float] | None = None
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 0, 0, 0)
@@ -122,17 +267,20 @@ class PreviewPanel(QWidget):
         self.thumb_list = QListWidget(self)
         self.thumb_list.setObjectName("ThumbGrid")
         self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
-        self.thumb_list.setIconSize(QSize(164, 112))
-        self.thumb_list.setGridSize(QSize(180, 152))
+        self.thumb_list.setIconSize(QSize(156, 102))
+        self.thumb_list.setGridSize(QSize(176, 158))
         self.thumb_list.setUniformItemSizes(True)
         self.thumb_list.setMovement(QListWidget.Movement.Static)
         self.thumb_list.setSpacing(2)
         self.thumb_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.thumb_list.setWordWrap(True)
-        self.thumb_list.itemChanged.connect(self._on_thumb_item_changed)
-        self.thumb_list.itemDoubleClicked.connect(
-            lambda it: self.inspectRequested.emit(str(it.data(Qt.ItemDataRole.UserRole) or ""))
-        )
+        self.thumb_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.thumb_list.setMouseTracking(True)
+        self.thumb_list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._thumb_delegate = ThumbCardDelegate(self.thumb_list)
+        self.thumb_list.setItemDelegate(self._thumb_delegate)
+        self.thumb_list.itemClicked.connect(self._on_thumb_clicked)
+        self.thumb_list.itemDoubleClicked.connect(self._on_thumb_double_clicked)
         self.thumb_list.verticalScrollBar().valueChanged.connect(lambda _v: self._enqueue_visible_thumbs())
         self.thumb_list.verticalScrollBar().rangeChanged.connect(lambda _a, _b: self._enqueue_visible_thumbs())
 
@@ -153,6 +301,10 @@ class PreviewPanel(QWidget):
 
     def set_exiftool_path(self, exiftool_path: Path | None) -> None:
         self.thumb_loader.exiftool_path = exiftool_path
+
+    def apply_theme(self, spec: ThemeSpec) -> None:
+        self._thumb_delegate.set_theme(spec)
+        self.thumb_list.viewport().update()
 
     def shutdown(self) -> None:
         self._preview_gen += 1
@@ -182,6 +334,7 @@ class PreviewPanel(QWidget):
     def clear(self, summary_text: str) -> None:
         self._preview_gen += 1
         self.thumb_pool.clear()
+        self._last_thumb_click = None
         self._populating = True
         try:
             self._thumb_items_by_path.clear()
@@ -201,8 +354,8 @@ class PreviewPanel(QWidget):
             self.folder_table.hide()
             return
         self.folder_table.show()
-        exact_h = min(168, 30 + group_count * 26 + 4)
-        self.folder_table.setMinimumHeight(min(72, exact_h))
+        exact_h = min(176, 32 + group_count * 26 + 8)
+        self.folder_table.setMinimumHeight(min(76, exact_h))
         self.folder_table.setMaximumHeight(exact_h)
         rem_h = max(360, self.height() - exact_h - 90)
         self._split.setSizes([exact_h, rem_h])
@@ -247,10 +400,11 @@ class PreviewPanel(QWidget):
                 self.item_table.setItem(row, 3, QTableWidgetItem(it.status_text))
 
                 li = QListWidgetItem(it.thumb_title)
-                if it.checkable:
-                    li.setFlags(li.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                    li.setCheckState(Qt.CheckState.Checked if it.checked else Qt.CheckState.Unchecked)
+                li.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 li.setData(Qt.ItemDataRole.UserRole, it.key)
+                li.setData(_ROLE_CHECKED, bool(it.checked))
+                li.setData(_ROLE_CHECKABLE, bool(it.checkable))
+                li.setToolTip(it.tooltip)
                 self.thumb_list.addItem(li)
                 self._thumb_items_by_path[it.key] = li
                 self._thumb_specs.append((it.primary_path, it.companion_images))
@@ -286,7 +440,8 @@ class PreviewPanel(QWidget):
                     c0.setCheckState(state)
                     li = self._thumb_items_by_path.get(k)
                     if li is not None:
-                        li.setCheckState(state)
+                        li.setData(_ROLE_CHECKED, bool(it.checked))
+            self.thumb_list.viewport().update()
             self.apply_summary(snapshot)
         finally:
             self._populating = False
@@ -365,10 +520,35 @@ class PreviewPanel(QWidget):
             return
         self.itemToggled.emit(str(item.data(Qt.ItemDataRole.UserRole) or ""), item.checkState() == Qt.CheckState.Checked)
 
-    def _on_thumb_item_changed(self, item: QListWidgetItem) -> None:
+    def _on_thumb_clicked(self, item: QListWidgetItem) -> None:
         if self._populating:
             return
-        self.itemToggled.emit(str(item.data(Qt.ItemDataRole.UserRole) or ""), item.checkState() == Qt.CheckState.Checked)
+        raw_checkable = item.data(_ROLE_CHECKABLE)
+        if raw_checkable is False:
+            return
+        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not key:
+            return
+        pre = bool(item.data(_ROLE_CHECKED))
+        new_state = not pre
+        self._last_thumb_click = (key, pre, time.monotonic())
+        item.setData(_ROLE_CHECKED, new_state)
+        self.thumb_list.viewport().update()
+        self.itemToggled.emit(key, new_state)
+
+    def _on_thumb_double_clicked(self, item: QListWidgetItem) -> None:
+        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        if not key:
+            return
+        last = self._last_thumb_click
+        self._last_thumb_click = None
+        if last is not None and last[0] == key and (time.monotonic() - last[2]) <= 0.65:
+            pre = last[1]
+            if bool(item.data(_ROLE_CHECKED)) != pre:
+                item.setData(_ROLE_CHECKED, pre)
+                self.thumb_list.viewport().update()
+                self.itemToggled.emit(key, pre)
+        self.inspectRequested.emit(key)
 
     def _on_table_double_clicked(self, row: int, _col: int) -> None:
         c0 = self.item_table.item(row, 0)

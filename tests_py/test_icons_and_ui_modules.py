@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import QApplication
 
 from app import main as app_main
@@ -17,7 +17,7 @@ from app.ui import icons
 from app.ui.advanced_drawer import AdvancedDrawer
 from app.ui.header_bar import HeaderBar
 from app.ui.main_window import MainWindow
-from app.ui.preview_panel import PreviewPanel
+from app.ui.preview_panel import PreviewPanel, _ROLE_CHECKED
 from app.ui.tab_clean import CleanTab
 from app.ui.tab_rollback import RollbackTab
 from app.ui.tab_sync import SyncTab
@@ -48,6 +48,18 @@ class TestIconsAndUiModules(unittest.TestCase):
         self.assertTrue(png_p.is_file())
         self.assertTrue(ico_p.is_file())
         self.assertTrue(icns_p.is_file())
+        for ui_png in (
+            "ui_chevron_down_dark.png",
+            "ui_chevron_down_light.png",
+            "ui_chevron_up_dark.png",
+            "ui_chevron_up_light.png",
+            "ui_check_white.png",
+            "ui_check_dark.png",
+        ):
+            p_ui = assets_dir / ui_png
+            self.assertTrue(p_ui.is_file(), f"Missing {ui_png}")
+            with Image.open(p_ui) as uim:
+                self.assertEqual(uim.size, (24, 24))
 
         with Image.open(ico_p) as im:
             sizes = im.info.get("sizes") or set()
@@ -132,11 +144,45 @@ class TestIconsAndUiModules(unittest.TestCase):
                 self.assertTrue(win.clean_tab.rad_clean_date.isChecked())
                 self.assertEqual(win.clean_tab.date_clean_cutoff.date(), QDate.currentDate().addDays(-90))
 
+                # Keep-recent 4 quick preset pills (7, 30, 90, 180)
+                self.assertEqual(tuple(sorted(win.clean_tab.recent_preset_buttons.keys())), (7, 30, 90, 180))
+                win.clean_tab.recent_preset_buttons[7].click()
+                self.assertTrue(win.clean_tab.rad_clean_recent.isChecked())
+                self.assertEqual(win.clean_tab.spin_clean_days.value(), 7)
+                self.assertTrue(win.clean_tab.recent_preset_buttons[7].isChecked())
+                self.assertFalse(win.clean_tab.date_preset_buttons[90].isChecked())
+
+                # Header theme combo shouldn't cap width aggressively below label size
+                self.assertGreaterEqual(win.header_bar.cmb_theme_mode.maximumWidth(), 1000)
+                self.assertGreaterEqual(win.header_bar.cmb_theme_accent.maximumWidth(), 1000)
+
                 # 1 folder row -> folder_table shown cleanly with compact maxHeight (<= 110px)
                 win.set_clean_plan(plan)
                 QApplication.processEvents()
                 self.assertFalse(win.preview_panel.folder_table.isHidden())
                 self.assertLessEqual(win.preview_panel.folder_table.maximumHeight(), 110)
+
+                # Thumbnail items have NO native checkbox flag; single click toggles & double click restores+inspects
+                li = win.preview_panel.thumb_list.item(0)
+                self.assertIsNotNone(li)
+                self.assertFalse(bool(li.flags() & Qt.ItemFlag.ItemIsUserCheckable))
+                self.assertTrue(bool(li.data(_ROLE_CHECKED)))
+
+                win.preview_panel.thumb_list.itemClicked.emit(li)
+                self.assertEqual(plan.checked_target_count, 0)
+                self.assertFalse(bool(li.data(_ROLE_CHECKED)))
+
+                inspected: list[str] = []
+                win.preview_panel.inspectRequested.connect(inspected.append)
+                # Simulate click-1 then click-2 (double click) -> leaves item unchecked (pre-double-click)
+                with mock.patch.object(win.preview_panel, "open_lightbox") as mock_lb:
+                    win.preview_panel.thumb_list.itemClicked.emit(li)
+                    self.assertEqual(plan.checked_target_count, 1)
+                    win.preview_panel.thumb_list.itemDoubleClicked.emit(li)
+                    self.assertEqual(plan.checked_target_count, 0)
+                    self.assertFalse(bool(li.data(_ROLE_CHECKED)))
+                    self.assertEqual(len(inspected), 1)
+                    self.assertEqual(mock_lb.call_count, 1)
 
                 self.assertTrue(callable(getattr(app_main, "_set_windows_app_id", None)))
             finally:

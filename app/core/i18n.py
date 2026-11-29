@@ -110,6 +110,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "DatePreset90": "90d ago",
         "DatePreset180": "6m ago",
         "DatePreset365": "1y ago",
+        "RecentPreset7": "7d",
+        "RecentPreset30": "30d",
+        "RecentPreset90": "90d",
+        "RecentPreset180": "180d",
         "DaysUnit": " days",
     },
     "zh": {
@@ -219,6 +223,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "DatePreset90": "90天前",
         "DatePreset180": "半年前",
         "DatePreset365": "1年前",
+        "RecentPreset7": "7 天",
+        "RecentPreset30": "30 天",
+        "RecentPreset90": "90 天",
+        "RecentPreset180": "180 天",
         "DaysUnit": " 天",
     },
 }

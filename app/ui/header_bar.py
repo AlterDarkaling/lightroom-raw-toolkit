@@ -58,20 +58,16 @@ class HeaderBar(QWidget):
         self.lbl_app_title.setObjectName("BrandTitle")
 
         self.cmb_theme_mode = QComboBox(self)
-        self.cmb_theme_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_theme_mode.setMinimumContentsLength(8)
-        self.cmb_theme_mode.setMinimumWidth(116)
-        self.cmb_theme_mode.setMaximumWidth(148)
+        self.cmb_theme_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.cmb_theme_mode.setMinimumWidth(146)
         for m_key in theme.THEME_MODES:
             self.cmb_theme_mode.addItem("", m_key)
         self.cmb_theme_mode.setCurrentIndex(max(0, self.cmb_theme_mode.findData(theme_mode)))
         self.cmb_theme_mode.currentIndexChanged.connect(self._emit_theme_changed)
 
         self.cmb_theme_accent = QComboBox(self)
-        self.cmb_theme_accent.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_theme_accent.setMinimumContentsLength(8)
-        self.cmb_theme_accent.setMinimumWidth(120)
-        self.cmb_theme_accent.setMaximumWidth(152)
+        self.cmb_theme_accent.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.cmb_theme_accent.setMinimumWidth(134)
         for a_key in theme.ACCENT_PRESETS:
             self.cmb_theme_accent.addItem("", a_key)
         self.cmb_theme_accent.setCurrentIndex(max(0, self.cmb_theme_accent.findData(theme_accent)))
@@ -200,3 +196,7 @@ class HeaderBar(QWidget):
             i18n_key = theme.ACCENT_PRESETS.get(ak, {}).get("i18n", "AccentMono")
             self.cmb_theme_accent.setItemText(i, tr(i18n_key))
         self.refresh_accent_icons(self._effective_polarity)
+        self.cmb_theme_mode.adjustSize()
+        self.cmb_theme_mode.updateGeometry()
+        self.cmb_theme_accent.adjustSize()
+        self.cmb_theme_accent.updateGeometry()

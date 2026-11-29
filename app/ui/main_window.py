@@ -119,8 +119,8 @@ class MainWindow(QMainWindow):
 
         # Left control rail
         left_pane = QWidget(self)
-        left_pane.setMinimumWidth(315)
-        left_pane.setMaximumWidth(395)
+        left_pane.setMinimumWidth(374)
+        left_pane.setMaximumWidth(430)
         left_lay = QVBoxLayout(left_pane)
         left_lay.setContentsMargins(0, 0, 6, 0)
         left_lay.setSpacing(8)
@@ -168,7 +168,7 @@ class MainWindow(QMainWindow):
         )
         self.preview_panel.inspectRequested.connect(self._on_inspect_requested)
         main_split.addWidget(self.preview_panel)
-        main_split.setSizes([350, 790])
+        main_split.setSizes([378, 762])
 
         # Bottom status & execute footer
         foot_row = QHBoxLayout()
@@ -256,6 +256,7 @@ class MainWindow(QMainWindow):
         self.effective_polarity = spec.polarity
         self.setStyleSheet(qss)
         self.header_bar.refresh_accent_icons(spec.polarity)
+        self.preview_panel.apply_theme(spec)
         self.header_bar.set_env_status(self.exiftool_path, self._discovered_sources)
 
     def _on_theme_changed(self, mode: str, accent: str) -> None:
