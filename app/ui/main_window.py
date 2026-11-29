@@ -4,7 +4,7 @@ import sys
 from datetime import date, datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QSize, Qt, QThreadPool
+from PySide6.QtCore import QDate, QPoint, QSize, Qt, QThreadPool
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -98,12 +98,14 @@ class MainWindow(QMainWindow):
         self._worker: TaskWorker | None = None
         self._preview_gen = 0
         self._populating = False
-        self._stale = False
+        self._tab_stale: dict[int, bool] = {0: False, 1: False, 2: False}
         self._discovered_sources: list[DbSourceStatus] = []
         self._clean_plan: CleanupPlan | None = None
         self._sync_plan: SyncPlan | None = None
         self._rollback_plan: RollbackPlan | None = None
         self._thumb_items_by_path: dict[str, QListWidgetItem] = {}
+        self._thumb_specs: list[tuple[Path, tuple[Path, ...]]] = []
+        self._thumb_requested_rows: set[int] = set()
 
         self.setStyleSheet(MINIMAL_STYLESHEET)
         self.resize(1120, 740)
@@ -111,6 +113,10 @@ class MainWindow(QMainWindow):
         self._apply_translations()
         self._refresh_env_and_dbs()
         self._refresh_backup_list()
+
+    @property
+    def _stale(self) -> bool:
+        return self._tab_stale.get(self.tab_widget.currentIndex(), False)
 
     def _tr(self, key: str, *args: object) -> str:
         return i18n.t(key, self.lang, *args)
@@ -400,6 +406,8 @@ class MainWindow(QMainWindow):
         self.thumb_list.setWordWrap(True)
         self.thumb_list.itemChanged.connect(self._on_thumb_item_changed)
         self.thumb_list.itemDoubleClicked.connect(self._on_thumb_double_clicked)
+        self.thumb_list.verticalScrollBar().valueChanged.connect(lambda _v: self._enqueue_visible_thumbs())
+        self.thumb_list.verticalScrollBar().rangeChanged.connect(lambda _a, _b: self._enqueue_visible_thumbs())
 
         self.item_table = QTableWidget(0, 4, self)
         self.item_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -434,36 +442,44 @@ class MainWindow(QMainWindow):
         foot_row.addWidget(self.exec_btn)
         root_lay.addLayout(foot_row)
 
-        # Wire option changes to stale marker
+        # Wire option changes to per-tab stale marker
         for sig in (
             self.rad_clean_date.toggled,
             self.rad_clean_recent.toggled,
             self.chk_clean_use_file_date.toggled,
             self.chk_clean_raw_only.toggled,
+        ):
+            sig.connect(lambda _v=None: self._mark_stale((0,)))
+        self.date_clean_cutoff.dateChanged.connect(lambda _v: self._mark_stale((0,)))
+        self.spin_clean_days.valueChanged.connect(lambda _v: self._mark_stale((0,)))
+
+        for sig in (
             self.rad_sync_jpg.toggled,
             self.rad_sync_sidecar.toggled,
             self.rad_sync_all.toggled,
             self.rad_sync_recent.toggled,
             self.rad_sync_sub.toggled,
-            self.chk_no_catalog.toggled,
         ):
-            sig.connect(self._mark_stale)
-        self.date_clean_cutoff.dateChanged.connect(lambda _: self._mark_stale())
-        self.spin_clean_days.valueChanged.connect(lambda _: self._mark_stale())
-        self.spin_sync_days.valueChanged.connect(lambda _: self._mark_stale())
-        self.txt_sync_sub.textChanged.connect(lambda _: self._mark_stale())
-        self.cmb_sync_source.currentIndexChanged.connect(lambda _: self._mark_stale())
-        self.txt_catalog_path.textChanged.connect(lambda _: self._mark_stale())
-        self.txt_extra_exts.textChanged.connect(lambda _: self._mark_stale())
-        self.txt_rb_target.textChanged.connect(lambda _: self._mark_stale())
-        self.chk_no_catalog.toggled.connect(lambda _: self._update_lock_and_exec_state())
+            sig.connect(lambda _v=None: self._mark_stale((1,)))
+        self.spin_sync_days.valueChanged.connect(lambda _v: self._mark_stale((1,)))
+        self.txt_sync_sub.textChanged.connect(lambda _v: self._mark_stale((1,)))
+        self.cmb_sync_source.currentIndexChanged.connect(lambda _v: self._mark_stale((1,)))
+
+        self.txt_rb_target.textChanged.connect(lambda _v: self._mark_stale((2,)))
+
+        self.chk_no_catalog.toggled.connect(lambda _v: self._mark_stale((0, 1)))
+        self.txt_catalog_path.textChanged.connect(lambda _v: self._mark_stale((0, 1)))
+        self.txt_extra_exts.textChanged.connect(lambda _v: self._mark_stale((0,)))
+        self.chk_no_catalog.toggled.connect(lambda _v: self._update_lock_and_exec_state())
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(2000)
+        self._preview_gen += 1
         self.thumb_pool.clear()
+        self.thumb_pool.waitForDone(2000)
         self.thumb_loader.cleanup()
         super().closeEvent(event)
 
@@ -553,6 +569,8 @@ class MainWindow(QMainWindow):
         self.preview_stack.setCurrentIndex(idx)
         self.btn_view_grid.setChecked(idx == 0)
         self.btn_view_list.setChecked(idx == 1)
+        if idx == 0:
+            self._enqueue_visible_thumbs()
 
     def _browse_root(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, self._tr("FolderLabel"), str(self.photo_root))
@@ -588,13 +606,28 @@ class MainWindow(QMainWindow):
         self.photo_root = new_root.resolve()
         if not self.no_config:
             config.save_local_config(self.project_root, str(self.photo_root), self.lang)
-        self._mark_stale()
+        self._mark_stale((0, 1, 2))
         self._refresh_env_and_dbs()
 
     def _on_tab_changed(self, idx: int) -> None:
-        if idx == 2:
+        self._preview_gen += 1
+        self.thumb_pool.clear()
+        if idx == 0:
+            if self._clean_plan is not None:
+                self._populate_clean_views(self._clean_plan)
+            else:
+                self._clear_preview_views()
+        elif idx == 1:
+            if self._sync_plan is not None:
+                self._populate_sync_views(self._sync_plan)
+            else:
+                self._clear_preview_views()
+        else:
             self._refresh_backup_list()
-        self._refresh_summary_and_exec_button()
+            if self._rollback_plan is not None:
+                self._populate_rollback_views(self._rollback_plan)
+            else:
+                self._clear_preview_views()
 
     def _refresh_env_and_dbs(self) -> None:
         self.exiftool_path = exif_bridge.resolve_exiftool_path(self.project_root)
@@ -604,6 +637,14 @@ class MainWindow(QMainWindow):
         self._discovered_sources = ratings_db.discover_software_sources(
             self.photo_root, explicit_catalog=exp_cat
         )
+        disk_locked = any(s.locked for s in self._discovered_sources)
+        if not disk_locked:
+            if self._clean_plan is not None and self._clean_plan.has_active_lr_lock:
+                self._clean_plan.has_active_lr_lock = False
+                self._tab_stale[0] = True
+            if self._sync_plan is not None and self._sync_plan.has_active_lr_lock:
+                self._sync_plan.has_active_lr_lock = False
+                self._tab_stale[1] = True
         self._render_env_labels()
         self._update_lock_and_exec_state()
 
@@ -659,15 +700,18 @@ class MainWindow(QMainWindow):
             self.list_backups.addItem(it)
         self.list_backups.setCurrentRow(0)
 
-    def _mark_stale(self, *_args) -> None:
-        tab = self.tab_widget.currentIndex()
-        has_active = (
-            (tab == 0 and self._clean_plan is not None)
-            or (tab == 1 and self._sync_plan is not None)
-            or (tab == 2 and self._rollback_plan is not None)
-        )
-        if has_active and not self._populating:
-            self._stale = True
+    def _mark_stale(self, tabs: tuple[int, ...] | None = None, *_args) -> None:
+        if self._populating:
+            return
+        target_tabs = tabs if tabs is not None else (self.tab_widget.currentIndex(),)
+        for tab in target_tabs:
+            has_active = (
+                (tab == 0 and self._clean_plan is not None)
+                or (tab == 1 and self._sync_plan is not None)
+                or (tab == 2 and self._rollback_plan is not None)
+            )
+            if has_active:
+                self._tab_stale[tab] = True
         self._update_lock_and_exec_state()
 
     def _active_lock_blocked(self) -> bool:
@@ -824,33 +868,87 @@ class MainWindow(QMainWindow):
 
     def set_clean_plan(self, plan: CleanupPlan) -> None:
         self._clean_plan = plan
-        self._stale = False
+        self._tab_stale[0] = False
         self._preview_gen += 1
-        self._populate_clean_views(plan)
+        self.thumb_pool.clear()
+        if self.tab_widget.currentIndex() == 0:
+            self._populate_clean_views(plan)
+        else:
+            self._refresh_summary_and_exec_button()
         self.status_label.setText(self._tr("StatusScanDone"))
         self._update_lock_and_exec_state()
 
     def set_sync_plan(self, plan: SyncPlan) -> None:
         self._sync_plan = plan
-        self._stale = False
+        self._tab_stale[1] = False
         self._preview_gen += 1
-        self._populate_sync_views(plan)
+        self.thumb_pool.clear()
+        if self.tab_widget.currentIndex() == 1:
+            self._populate_sync_views(plan)
+        else:
+            self._refresh_summary_and_exec_button()
         self.status_label.setText(self._tr("StatusScanDone"))
         self._update_lock_and_exec_state()
 
     def set_rollback_plan(self, plan: RollbackPlan) -> None:
         self._rollback_plan = plan
-        self._stale = False
+        self._tab_stale[2] = False
         self._preview_gen += 1
-        self._populate_rollback_views(plan)
+        self.thumb_pool.clear()
+        if self.tab_widget.currentIndex() == 2:
+            self._populate_rollback_views(plan)
+        else:
+            self._refresh_summary_and_exec_button()
         self.status_label.setText(self._tr("StatusScanDone"))
         self._update_lock_and_exec_state()
+
+    def _clear_preview_views(self) -> None:
+        self._populating = True
+        self._thumb_items_by_path.clear()
+        self._thumb_specs.clear()
+        self._thumb_requested_rows.clear()
+        self.folder_table.setRowCount(0)
+        self.item_table.setRowCount(0)
+        self.thumb_list.clear()
+        self._populating = False
+        self._refresh_summary_and_exec_button()
 
     def _enqueue_thumb(self, path: Path, companions: tuple[Path, ...]) -> None:
         task = ThumbTask(
             self._preview_gen, self.thumb_loader, path, companions, 160, self.thumb_signals
         )
         self.thumb_pool.start(task)
+
+    def _enqueue_visible_thumbs(self) -> None:
+        total = len(self._thumb_specs)
+        if total == 0 or self.preview_stack.currentIndex() != 0:
+            return
+        vp = self.thumb_list.viewport().rect()
+        if not self.thumb_list.isVisible() or vp.width() <= 0 or vp.height() <= 0:
+            start, end = 0, min(total, 60)
+        else:
+            sb = self.thumb_list.verticalScrollBar()
+            if sb.maximum() > 0 and sb.value() >= max(0, sb.maximum() - 16):
+                end = total
+                start = max(0, total - 80)
+            else:
+                top_idx = self.thumb_list.indexAt(vp.topLeft()).row()
+                bot_idx = max(
+                    self.thumb_list.indexAt(vp.bottomRight()).row(),
+                    self.thumb_list.indexAt(QPoint(vp.left() + 20, max(vp.top(), vp.bottom() - 20))).row(),
+                )
+                if top_idx < 0 and bot_idx < 0:
+                    start, end = 0, min(total, 60)
+                else:
+                    lo = top_idx if top_idx >= 0 else 0
+                    hi = bot_idx if bot_idx >= lo else min(total - 1, lo + 48)
+                    start = max(0, lo - 12)
+                    end = min(total, hi + 24)
+        for idx in range(start, end):
+            if idx not in self._thumb_requested_rows:
+                self._thumb_requested_rows.add(idx)
+                path, companions = self._thumb_specs[idx]
+                self._enqueue_thumb(path, companions)
 
     def _on_thumb_ready(self, gen: int, path_str: str, res: ThumbnailResult) -> None:
         if gen != self._preview_gen or not res.ok:
@@ -865,6 +963,8 @@ class MainWindow(QMainWindow):
     def _populate_clean_views(self, plan: CleanupPlan) -> None:
         self._populating = True
         self._thumb_items_by_path.clear()
+        self._thumb_specs.clear()
+        self._thumb_requested_rows.clear()
         self.folder_table.setRowCount(0)
         self.item_table.setRowCount(0)
         self.thumb_list.clear()
@@ -910,15 +1010,17 @@ class MainWindow(QMainWindow):
                 li.setData(Qt.ItemDataRole.UserRole, str(it.raw_path))
                 self.thumb_list.addItem(li)
                 self._thumb_items_by_path[str(it.raw_path)] = li
-                if row < 240:
-                    self._enqueue_thumb(it.raw_path, it.companion_images)
+                self._thumb_specs.append((it.raw_path, it.companion_images))
         finally:
             self._populating = False
+        self._enqueue_visible_thumbs()
         self._refresh_summary_and_exec_button()
 
     def _populate_sync_views(self, plan: SyncPlan) -> None:
         self._populating = True
         self._thumb_items_by_path.clear()
+        self._thumb_specs.clear()
+        self._thumb_requested_rows.clear()
         self.folder_table.setRowCount(0)
         self.item_table.setRowCount(0)
         self.thumb_list.clear()
@@ -960,15 +1062,17 @@ class MainWindow(QMainWindow):
                 li.setData(Qt.ItemDataRole.UserRole, str(it.jpg_path))
                 self.thumb_list.addItem(li)
                 self._thumb_items_by_path[str(it.jpg_path)] = li
-                if row < 240:
-                    self._enqueue_thumb(it.jpg_path, ())
+                self._thumb_specs.append((it.jpg_path, ()))
         finally:
             self._populating = False
+        self._enqueue_visible_thumbs()
         self._refresh_summary_and_exec_button()
 
     def _populate_rollback_views(self, plan: RollbackPlan) -> None:
         self._populating = True
         self._thumb_items_by_path.clear()
+        self._thumb_specs.clear()
+        self._thumb_requested_rows.clear()
         self.folder_table.setRowCount(0)
         self.item_table.setRowCount(0)
         self.thumb_list.clear()
@@ -987,10 +1091,10 @@ class MainWindow(QMainWindow):
                 li.setData(Qt.ItemDataRole.UserRole, str(ent.backup_file))
                 self.thumb_list.addItem(li)
                 self._thumb_items_by_path[str(ent.backup_file)] = li
-                if row < 240:
-                    self._enqueue_thumb(ent.backup_file, ())
+                self._thumb_specs.append((ent.backup_file, ()))
         finally:
             self._populating = False
+        self._enqueue_visible_thumbs()
         self._refresh_summary_and_exec_button()
 
     def _on_folder_item_changed(self, item: QTableWidgetItem) -> None:
@@ -1245,7 +1349,7 @@ class MainWindow(QMainWindow):
             def _done_clean(res):
                 ok_cnt, fails, logp = res
                 self.status_label.setText(self._tr("StatusCleanDone", ok_cnt, len(fails), str(logp or "-")))
-                self._stale = True
+                self._tab_stale[0] = True
                 self._update_lock_and_exec_state()
 
             self._run_worker(_exec_clean, _done_clean)
@@ -1272,7 +1376,7 @@ class MainWindow(QMainWindow):
             def _done_sync(res):
                 written, failed, bdir, _ = res
                 self.status_label.setText(self._tr("StatusSyncDone", written, failed, str(bdir or "-")))
-                self._stale = True
+                self._tab_stale[1] = True
                 self._refresh_backup_list()
                 self._update_lock_and_exec_state()
 
@@ -1297,7 +1401,7 @@ class MainWindow(QMainWindow):
             def _done_rb(res):
                 restored, fails = res
                 self.status_label.setText(self._tr("StatusRollbackDone", restored, len(fails)))
-                self._stale = True
+                self._tab_stale[2] = True
                 self._refresh_backup_list()
                 self._update_lock_and_exec_state()
 

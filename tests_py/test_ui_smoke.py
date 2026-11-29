@@ -10,7 +10,14 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app import main as app_main
-from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
+from app.core.models import (
+    CleanupGroup,
+    CleanupItem,
+    CleanupPlan,
+    SyncFolderStat,
+    SyncItem,
+    SyncPlan,
+)
 from app.ui.main_window import MainWindow
 
 
@@ -167,6 +174,145 @@ class TestUiSmoke(unittest.TestCase):
                 chk_item2.setCheckState(Qt.CheckState.Unchecked)
                 self.assertEqual(plan.checked_target_count, 0)
                 self.assertFalse(win.exec_btn.isEnabled())
+            finally:
+                win.close()
+
+    def test_tab_switch_repopulates_and_clears_views_per_tab(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "2026-01-01"
+            folder.mkdir()
+            raw_p, jpg_p = folder / "CLEAN_ONLY.ARW", folder / "SYNC_ONLY.JPG"
+            raw_p.write_bytes(b"a" * 512)
+            jpg_p.write_bytes(b"b" * 512)
+
+            c_item = CleanupItem(raw_p, str(folder), folder, "clean_only", 512, ".arw", (), (), False, None, True)
+            c_grp = CleanupGroup(str(folder), "2026-01-01", folder, 1, 1, 0, 0, 0, [c_item], 1, 512)
+            c_plan = CleanupPlan(
+                root_path=root, rule_desc="< 2026-02-01", use_file_date=False, delete_raw_only=False,
+                db_labels=[], lock_warnings=[], has_active_lr_lock=False, no_catalog=True,
+                groups=[c_grp], items=[c_item], kept_rated=0, kept_unknown=0, kept_raw_only=0,
+                kept_by_db_hit=0, checked_target_count=1, checked_target_bytes=512,
+                checked_format_counts={".arw": 1},
+            )
+            s_item = SyncItem(
+                jpg_path=jpg_p, relative_path="2026-01-01/SYNC_ONLY.JPG", folder_key="2026-01-01",
+                target_path=jpg_p, is_sidecar=False, is_existing_sidecar=False,
+                target_rating=4, existing_rating=0, action="new", size_bytes=512, checked=True,
+            )
+            s_plan = SyncPlan(
+                jpg_root=root, scope_desc="recent", sidecar_only=False, rating_source="Auto",
+                db_labels=[], lock_warnings=[], has_active_lr_lock=False, no_catalog=True,
+                total_jpgs=1, items=[s_item],
+                folder_stats={"2026-01-01": SyncFolderStat("2026-01-01", new_count=1)},
+                skipped_same_count=0, safety_conflict_count=0, safety_unreadable_count=0,
+                no_rating_count=0, checked_write_count=1, checked_new_count=1, checked_update_count=0,
+            )
+
+            win = MainWindow(initial_root=root, initial_lang="en", no_config=True)
+            try:
+                win.set_clean_plan(c_plan)
+                win.tab_widget.setCurrentIndex(1)
+                self.assertEqual(win.item_table.rowCount(), 0)
+                self.assertEqual(win.thumb_list.count(), 0)
+
+                win.set_sync_plan(s_plan)
+                self.assertEqual(win.item_table.item(0, 0).text(), "2026-01-01/SYNC_ONLY.JPG")
+
+                # Switching back to Tab 0 must restore Clean preview items, not leave Sync JPGs on screen
+                win.tab_widget.setCurrentIndex(0)
+                self.assertEqual(win.item_table.rowCount(), 1)
+                self.assertEqual(win.item_table.item(0, 0).text(), "CLEAN_ONLY.ARW")
+                self.assertIn("CLEAN_ONLY.ARW", win.thumb_list.item(0).text())
+
+                # Per-tab stale isolation: modifying Sync option marks only Tab 1 stale
+                win.tab_widget.setCurrentIndex(1)
+                win.rad_sync_sidecar.setChecked(True)
+                self.assertFalse(win.stale_banner.isHidden())
+                win.tab_widget.setCurrentIndex(0)
+                self.assertTrue(win.stale_banner.isHidden())
+                self.assertTrue(win.exec_btn.isEnabled())
+
+                # Switching to empty Tab 2 clears tables
+                win.tab_widget.setCurrentIndex(2)
+                self.assertEqual(win.item_table.rowCount(), 0)
+                self.assertEqual(win.thumb_list.count(), 0)
+            finally:
+                win.close()
+
+    def test_refresh_dbs_clears_lr_lock_banner_and_marks_plan_stale(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cat = root / "TestCat.lrcat"
+            cat.write_bytes(b"")
+            lock = root / "TestCat.lrcat.lock"
+            lock.write_text("", encoding="utf-8")
+
+            p1 = root / "2026-01-01" / "A.ARW"
+            p1.parent.mkdir(parents=True)
+            p1.write_bytes(b"a" * 512)
+            c_item = CleanupItem(p1, str(p1.parent), p1.parent, "a", 512, ".arw", (), (), False, None, True)
+            c_grp = CleanupGroup(str(p1.parent), "2026-01-01", p1.parent, 1, 1, 0, 0, 0, [c_item], 1, 512)
+            locked_plan = CleanupPlan(
+                root_path=root, rule_desc="< 2026-02-01", use_file_date=False, delete_raw_only=False,
+                db_labels=["Lightroom (TestCat.lrcat)"], lock_warnings=[str(cat)], has_active_lr_lock=True,
+                no_catalog=False, groups=[c_grp], items=[c_item], kept_rated=0, kept_unknown=0,
+                kept_raw_only=0, kept_by_db_hit=0, checked_target_count=1, checked_target_bytes=512,
+                checked_format_counts={".arw": 1},
+            )
+
+            win = MainWindow(initial_root=root, initial_lang="en", no_config=True)
+            try:
+                win.txt_catalog_path.setText(str(cat))
+                win.set_clean_plan(locked_plan)
+                self.assertFalse(win.lr_lock_banner.isHidden())
+                self.assertFalse(win.exec_btn.isEnabled())
+
+                # Lightroom exits -> .lrcat.lock disappears -> user clicks Refresh DBs
+                lock.unlink()
+                win._refresh_env_and_dbs()
+                self.assertTrue(win.lr_lock_banner.isHidden())
+                self.assertFalse(win.stale_banner.isHidden())
+                self.assertFalse(win.exec_btn.isEnabled())
+            finally:
+                win.close()
+
+    def test_large_list_viewport_lazy_loads_past_240(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "2026-01-01"
+            folder.mkdir()
+            items: list[CleanupItem] = []
+            for idx in range(300):
+                p = folder / f"IMG_{idx:04d}.ARW"
+                p.write_bytes(b"")
+                items.append(
+                    CleanupItem(p, str(folder), folder, f"img_{idx:04d}", 100, ".arw", (), (), False, None, True)
+                )
+            grp = CleanupGroup(str(folder), "2026-01-01", folder, 300, 300, 0, 0, 0, items, 300, 30000)
+            plan = CleanupPlan(
+                root_path=root, rule_desc="< 2026-02-01", use_file_date=False, delete_raw_only=False,
+                db_labels=[], lock_warnings=[], has_active_lr_lock=False, no_catalog=True,
+                groups=[grp], items=items, kept_rated=0, kept_unknown=0, kept_raw_only=0,
+                kept_by_db_hit=0, checked_target_count=300, checked_target_bytes=30000,
+                checked_format_counts={".arw": 300},
+            )
+
+            win = MainWindow(initial_root=root, initial_lang="en", no_config=True)
+            win.show()
+            try:
+                win.set_clean_plan(plan)
+                QApplication.processEvents()
+                self.assertIn(0, win._thumb_requested_rows)
+                self.assertNotIn(299, win._thumb_requested_rows)
+
+                sb = win.thumb_list.verticalScrollBar()
+                if sb.maximum() == 0:
+                    win.thumb_list.scrollToBottom()
+                    QApplication.processEvents()
+                sb.setValue(sb.maximum())
+                QApplication.processEvents()
+                self.assertIn(299, win._thumb_requested_rows)
             finally:
                 win.close()
 

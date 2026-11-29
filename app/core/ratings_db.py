@@ -306,8 +306,8 @@ def _read_pixcake_dbs(
                         _merge_tuple(ratings, (dir_lower, stem), eff)
             finally:
                 con.close()
-        except Exception:
-            continue
+        except (sqlite3.Error, OSError) as exc:
+            raise CatalogReadError(f"Failed reading PixCake DB {dbp}: {exc}") from exc
     return ratings
 
 
@@ -362,8 +362,8 @@ def _read_pixpretty_dbs(
                         _merge_tuple(ratings, (dir_lower, stem), eff)
             finally:
                 con.close()
-        except Exception:
-            continue
+        except (sqlite3.Error, OSError) as exc:
+            raise CatalogReadError(f"Failed reading PixPretty DB {dbp}: {exc}") from exc
     return ratings
 
 

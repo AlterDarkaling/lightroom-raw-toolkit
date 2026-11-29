@@ -228,6 +228,28 @@ class TestRatingsDb(unittest.TestCase):
             self.assertEqual(res.ratings.get(_norm_key(d1, "LUM_FAV")), 1)
             self.assertNotIn(_norm_key(d1, "LUM_TRASH"), res.ratings)
 
+    def test_corrupt_pixcake_or_pixpretty_db_raises_catalog_read_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            photos = root / "Photos"
+            photos.mkdir()
+
+            px_sub = root / "pixcake" / "proj1"
+            px_sub.mkdir(parents=True)
+            (px_sub / "project.db").write_bytes(b"corrupt sqlite")
+            with self.assertRaises(ratings_db.CatalogReadError):
+                ratings_db.read_all_software_ratings(
+                    photos, pixcake_db_root=str(root / "pixcake"), pixpretty_db_root="NONE"
+                )
+
+            pp_sub = root / "pixpretty" / "u1" / "Db"
+            pp_sub.mkdir(parents=True)
+            (pp_sub / "projects.db").write_bytes(b"corrupt sqlite")
+            with self.assertRaises(ratings_db.CatalogReadError):
+                ratings_db.read_all_software_ratings(
+                    photos, pixcake_db_root="NONE", pixpretty_db_root=str(root / "pixpretty")
+                )
+
 
 if __name__ == "__main__":
     unittest.main()
