@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from app.ui.main_window import MainWindow
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="RAW & JPG Photo Toolkit Desktop GUI")
+    parser.add_argument("--lang", choices=["auto", "zh", "en"], default="auto")
+    parser.add_argument("--root", type=str, default=None)
+    parser.add_argument("--no-config", action="store_true")
+    parser.add_argument("--offline-self-test", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.offline_self_test:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        app = QApplication(sys.argv[:1])
+
+    init_root = Path(args.root) if args.root else None
+    win = MainWindow(
+        initial_root=init_root,
+        initial_lang=args.lang,
+        no_config=args.no_config or args.offline_self_test,
+    )
+
+    if args.offline_self_test:
+        win.toggle_language()
+        win.tab_widget.setCurrentIndex(1)
+        win.tab_widget.setCurrentIndex(2)
+        win.tab_widget.setCurrentIndex(0)
+        win.close()
+        return 0
+
+    win.show()
+    return int(app.exec())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
