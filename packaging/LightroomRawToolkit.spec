@@ -94,8 +94,8 @@ if sys.platform == "darwin":
         bundle_identifier="com.lightroomrawtoolkit.app",
         info_plist={
             "CFBundleDisplayName": "RAW & JPG Photo Toolkit",
-            "CFBundleShortVersionString": os.environ.get("LRT_VERSION", "1.3.0"),
-            "CFBundleVersion": os.environ.get("LRT_VERSION", "1.3.0"),
+            "CFBundleShortVersionString": os.environ.get("LRT_VERSION", "1.3.1").lstrip("vV"),
+            "CFBundleVersion": os.environ.get("LRT_VERSION", "1.3.1").lstrip("vV"),
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },
