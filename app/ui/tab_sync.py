@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QRadioButton,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from app.core import logger, planner_sync
@@ -32,52 +33,54 @@ from app.ui.workflows import (
 class SyncTab(WorkflowTab):
     """Workflow panel for syncing star ratings into JPGs or XMP sidecars."""
 
-    tab_title_key = "TabSync"
+    tab_title_key = "TabSyncShort"
     requires_exiftool = True
     supports_catalog_lock = True
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 8, 6, 6)
-        lay.setSpacing(10)
+        lay.setContentsMargins(2, 6, 2, 4)
+        lay.setSpacing(12)
 
-        # Card 1: Write target mode
-        card_mode = QFrame(self)
-        card_mode.setObjectName("SectionCard")
-        mode_lay = QVBoxLayout(card_mode)
-        mode_lay.setContentsMargins(12, 10, 12, 10)
-        mode_lay.setSpacing(6)
+        # Section 1: Write target mode
+        sec_mode = QWidget(self)
+        mode_lay = QVBoxLayout(sec_mode)
+        mode_lay.setContentsMargins(2, 2, 2, 4)
+        mode_lay.setSpacing(7)
 
-        self.lbl_mode_title = QLabel(card_mode)
+        self.lbl_mode_title = QLabel(sec_mode)
         self.lbl_mode_title.setObjectName("SectionTitle")
         mode_lay.addWidget(self.lbl_mode_title)
 
         self.sync_mode_group = QButtonGroup(self)
-        self.rad_sync_jpg = QRadioButton(card_mode)
-        self.rad_sync_sidecar = QRadioButton(card_mode)
+        self.rad_sync_jpg = QRadioButton(sec_mode)
+        self.rad_sync_sidecar = QRadioButton(sec_mode)
         self.rad_sync_jpg.setChecked(True)
         self.sync_mode_group.addButton(self.rad_sync_jpg)
         self.sync_mode_group.addButton(self.rad_sync_sidecar)
         mode_lay.addWidget(self.rad_sync_jpg)
         mode_lay.addWidget(self.rad_sync_sidecar)
-        lay.addWidget(card_mode)
+        lay.addWidget(sec_mode)
 
-        # Card 2: Folder scope
-        card_scope = QFrame(self)
-        card_scope.setObjectName("SectionCard")
-        scope_lay = QVBoxLayout(card_scope)
-        scope_lay.setContentsMargins(12, 10, 12, 10)
+        sep1 = QFrame(self)
+        sep1.setObjectName("Hairline")
+        lay.addWidget(sep1)
+
+        # Section 2: Folder scope
+        sec_scope = QWidget(self)
+        scope_lay = QVBoxLayout(sec_scope)
+        scope_lay.setContentsMargins(2, 2, 2, 4)
         scope_lay.setSpacing(7)
 
-        self.lbl_scope_title = QLabel(card_scope)
+        self.lbl_scope_title = QLabel(sec_scope)
         self.lbl_scope_title.setObjectName("SectionTitle")
         scope_lay.addWidget(self.lbl_scope_title)
 
         self.sync_scope_group = QButtonGroup(self)
-        self.rad_sync_all = QRadioButton(card_scope)
-        self.rad_sync_recent = QRadioButton(card_scope)
-        self.rad_sync_sub = QRadioButton(card_scope)
+        self.rad_sync_all = QRadioButton(sec_scope)
+        self.rad_sync_recent = QRadioButton(sec_scope)
+        self.rad_sync_sub = QRadioButton(sec_scope)
         self.rad_sync_all.setChecked(True)
         self.sync_scope_group.addButton(self.rad_sync_all)
         self.sync_scope_group.addButton(self.rad_sync_recent)
@@ -86,42 +89,45 @@ class SyncTab(WorkflowTab):
 
         srec_row = QHBoxLayout()
         srec_row.setSpacing(8)
-        self.spin_sync_days = QSpinBox(card_scope)
+        self.spin_sync_days = QSpinBox(sec_scope)
         self.spin_sync_days.setRange(1, 3650)
         self.spin_sync_days.setValue(30)
-        self.spin_sync_days.setMinimumWidth(92)
+        self.spin_sync_days.setMinimumWidth(96)
         srec_row.addWidget(self.rad_sync_recent, stretch=1)
         srec_row.addWidget(self.spin_sync_days)
         scope_lay.addLayout(srec_row)
 
         ssub_row = QHBoxLayout()
         ssub_row.setSpacing(8)
-        self.txt_sync_sub = QLineEdit(card_scope)
+        self.txt_sync_sub = QLineEdit(sec_scope)
         self.txt_sync_sub.setPlaceholderText("2026-11-22")
         ssub_row.addWidget(self.rad_sync_sub)
         ssub_row.addWidget(self.txt_sync_sub, stretch=1)
         scope_lay.addLayout(ssub_row)
-        lay.addWidget(card_scope)
+        lay.addWidget(sec_scope)
 
-        # Card 3: Rating source
-        card_src = QFrame(self)
-        card_src.setObjectName("SectionCard")
-        src_lay = QVBoxLayout(card_src)
-        src_lay.setContentsMargins(12, 10, 12, 10)
-        src_lay.setSpacing(6)
+        sep2 = QFrame(self)
+        sep2.setObjectName("Hairline")
+        lay.addWidget(sep2)
 
-        self.lbl_source_title = QLabel(card_src)
+        # Section 3: Rating source
+        sec_src = QWidget(self)
+        src_lay = QVBoxLayout(sec_src)
+        src_lay.setContentsMargins(2, 2, 2, 4)
+        src_lay.setSpacing(7)
+
+        self.lbl_source_title = QLabel(sec_src)
         self.lbl_source_title.setObjectName("SectionTitle")
         src_lay.addWidget(self.lbl_source_title)
 
-        self.cmb_sync_source = QComboBox(card_src)
+        self.cmb_sync_source = QComboBox(sec_src)
         self.cmb_sync_source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_sync_source.setMinimumContentsLength(12)
         self.cmb_sync_source.addItem("", "auto")
         self.cmb_sync_source.addItem("", "db")
         self.cmb_sync_source.addItem("", "files")
         src_lay.addWidget(self.cmb_sync_source)
-        lay.addWidget(card_src)
+        lay.addWidget(sec_src)
         lay.addStretch(1)
 
         for sig in (
@@ -192,7 +198,9 @@ class SyncTab(WorkflowTab):
         groups: list[PreviewGroupRow] = []
         for fkey, fs in sorted(plan.folder_stats.items()):
             folder_items = [it for it in plan.items if it.folder_key == fkey]
-            all_chk = bool(folder_items) and all(it.checked for it in folder_items)
+            if not folder_items:
+                continue
+            all_chk = all(it.checked for it in folder_items)
             notes = []
             if fs.conflict_skip_count:
                 notes.append(f"XMP-CONFLICT:{fs.conflict_skip_count}")

@@ -5,7 +5,6 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -18,6 +17,8 @@ from PySide6.QtWidgets import (
 
 from app.core import logger, planner_rollback
 from app.core.models import RollbackPlan
+from app.ui.theme import ThemeSpec
+from app.ui.widgets import SwitchRow
 from app.ui.workflows import (
     ExecContext,
     ExecuteRequest,
@@ -31,7 +32,7 @@ from app.ui.workflows import (
 class RollbackTab(WorkflowTab):
     """Workflow panel for inspecting and restoring JPG backup batches."""
 
-    tab_title_key = "TabRollback"
+    tab_title_key = "TabRollbackShort"
     requires_exiftool = False
     supports_catalog_lock = False
 
@@ -39,15 +40,18 @@ class RollbackTab(WorkflowTab):
         super().__init__(parent)
         self._no_backups_text = "No JPG backups found in backups/."
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
+        lay.setContentsMargins(0, 4, 0, 2)
+        lay.setSpacing(10)
 
         self.lbl_rb_list = QLabel(self)
+        self.lbl_rb_list.setObjectName("SectionTitle")
         self.list_backups = QListWidget(self)
         self.list_backups.currentRowChanged.connect(lambda *_a: self.optionsChanged.emit())
         lay.addWidget(self.lbl_rb_list)
         lay.addWidget(self.list_backups, stretch=1)
 
         rb_tgt_row = QHBoxLayout()
+        rb_tgt_row.setSpacing(6)
         self.lbl_rb_target = QLabel(self)
         self.txt_rb_target = QLineEdit(self)
         self.txt_rb_target.textChanged.connect(lambda *_a: self.optionsChanged.emit())
@@ -59,8 +63,12 @@ class RollbackTab(WorkflowTab):
         rb_tgt_row.addWidget(self.btn_rb_target)
         lay.addLayout(rb_tgt_row)
 
-        self.chk_rb_remove_after = QCheckBox(self)
-        lay.addWidget(self.chk_rb_remove_after)
+        self._sw_remove_after = SwitchRow(self)
+        self.chk_rb_remove_after = self._sw_remove_after.switch
+        lay.addWidget(self._sw_remove_after)
+
+    def apply_theme(self, spec: ThemeSpec) -> None:
+        self._sw_remove_after.apply_theme(spec)
 
     def _browse_rb_target(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, self.lbl_rb_target.text() or "Target")
@@ -94,7 +102,8 @@ class RollbackTab(WorkflowTab):
         self.lbl_rb_list.setText(tr("RbListLabel"))
         self.lbl_rb_target.setText(tr("RbTargetOverride"))
         self.txt_rb_target.setPlaceholderText(tr("RbTargetPlaceholder"))
-        self.chk_rb_remove_after.setText(tr("RbRemoveAfter"))
+        self._sw_remove_after.lbl_title.setText(tr("RbRemoveAfter"))
+        self._sw_remove_after.lbl_sub.hide()
         if self.list_backups.count() == 1:
             first = self.list_backups.item(0)
             if first is not None and first.data(Qt.ItemDataRole.UserRole) is None:

@@ -4,8 +4,27 @@ import json
 import sys
 from pathlib import Path
 
-VALID_THEME_MODES = ("auto", "light", "dark")
-VALID_THEME_ACCENTS = ("mono", "cobalt", "emerald", "amber", "violet", "coral")
+VALID_THEMES = ("auto", "daylight", "darkroom", "mono_light", "mono_dark", "fuji", "kodak")
+
+
+def _migrate_legacy_theme(mode: str | None, accent: str | None) -> str:
+    m = (mode or "").lower()
+    a = (accent or "").lower()
+    if m == "auto" or not m:
+        return "auto"
+    if m == "light":
+        if a == "mono":
+            return "mono_light"
+        if a == "emerald":
+            return "fuji"
+        return "daylight"
+    if m == "dark":
+        if a == "mono":
+            return "mono_dark"
+        if a == "amber":
+            return "kodak"
+        return "darkroom"
+    return "auto"
 
 
 def resolve_project_root(start_dir: Path | None = None) -> Path:
@@ -26,13 +45,12 @@ def resolve_project_root(start_dir: Path | None = None) -> Path:
 
 
 def load_local_config(project_root: Path) -> dict[str, str]:
-    """Read config.local.json safely; returns normalized dict with LastRoot, Lang, ThemeMode, ThemeAccent."""
+    """Read config.local.json safely; returns normalized dict with LastRoot, Lang, and Theme."""
     cfg_path = Path(project_root) / "config.local.json"
     result: dict[str, str] = {
         "LastRoot": "",
         "Lang": "auto",
-        "ThemeMode": "auto",
-        "ThemeAccent": "mono",
+        "Theme": "auto",
     }
     if not cfg_path.is_file():
         return result
@@ -44,10 +62,11 @@ def load_local_config(project_root: Path) -> dict[str, str]:
                 result["LastRoot"] = data["LastRoot"]
             if isinstance(data.get("Lang"), str) and data["Lang"] in ("auto", "zh", "en"):
                 result["Lang"] = data["Lang"]
-            if isinstance(data.get("ThemeMode"), str) and data["ThemeMode"] in VALID_THEME_MODES:
-                result["ThemeMode"] = data["ThemeMode"]
-            if isinstance(data.get("ThemeAccent"), str) and data["ThemeAccent"] in VALID_THEME_ACCENTS:
-                result["ThemeAccent"] = data["ThemeAccent"]
+            raw_theme = data.get("Theme")
+            if isinstance(raw_theme, str) and raw_theme in VALID_THEMES:
+                result["Theme"] = raw_theme
+            elif isinstance(data.get("ThemeMode"), str):
+                result["Theme"] = _migrate_legacy_theme(data.get("ThemeMode"), data.get("ThemeAccent"))
     except (OSError, ValueError):
         pass
     return result
@@ -57,19 +76,15 @@ def save_local_config(
     project_root: Path,
     last_root: str | None = None,
     lang: str | None = None,
-    theme_mode: str | None = None,
-    theme_accent: str | None = None,
+    theme: str | None = None,
 ) -> Path:
-    """Persist LastRoot, Lang, ThemeMode, and ThemeAccent into config.local.json cleanly."""
+    """Persist LastRoot, Lang, and unified Theme into config.local.json cleanly."""
     root = Path(project_root)
     existing = load_local_config(root)
     payload = {
         "LastRoot": last_root if last_root else existing.get("LastRoot", ""),
         "Lang": lang if lang in ("zh", "en", "auto") else existing.get("Lang", "auto"),
-        "ThemeMode": theme_mode if theme_mode in VALID_THEME_MODES else existing.get("ThemeMode", "auto"),
-        "ThemeAccent": (
-            theme_accent if theme_accent in VALID_THEME_ACCENTS else existing.get("ThemeAccent", "mono")
-        ),
+        "Theme": theme if theme in VALID_THEMES else existing.get("Theme", "auto"),
     }
     cfg_path = root / "config.local.json"
     cfg_path.write_text(json.dumps(payload, ensure_ascii=False, indent=4), encoding="utf-8")

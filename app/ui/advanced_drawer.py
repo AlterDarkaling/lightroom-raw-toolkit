@@ -3,9 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QSize, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -15,6 +14,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from app.ui import icons
+from app.ui.theme import ThemeSpec
+from app.ui.widgets import SwitchRow
 
 
 class AdvancedDrawer(QWidget):
@@ -35,6 +38,7 @@ class AdvancedDrawer(QWidget):
 
         self.btn_toggle = QPushButton(self)
         self.btn_toggle.setObjectName("AdvToggleBtn")
+        self.btn_toggle.setIconSize(QSize(13, 13))
         self.btn_toggle.setCheckable(True)
         self.btn_toggle.toggled.connect(self._on_toggled)
         lay.addWidget(self.btn_toggle)
@@ -56,8 +60,10 @@ class AdvancedDrawer(QWidget):
         self.lbl_adv_catalog = QLabel(self.content)
         form.addRow(self.lbl_adv_catalog, cat_row)
 
-        self.chk_no_catalog = QCheckBox(self.content)
-        form.addRow("", self.chk_no_catalog)
+        self._sw_no_catalog = SwitchRow(self.content)
+        self._sw_no_catalog.lbl_sub.hide()
+        self.chk_no_catalog = self._sw_no_catalog.switch
+        form.addRow("", self._sw_no_catalog)
 
         self.lbl_adv_exts = QLabel(self.content)
         self.txt_extra_exts = QLineEdit(self.content)
@@ -70,6 +76,11 @@ class AdvancedDrawer(QWidget):
         self.chk_no_catalog.toggled.connect(self.noCatalogToggled.emit)
         self.chk_no_catalog.toggled.connect(lambda *_a: self.optionsChanged.emit())
         self.txt_extra_exts.textChanged.connect(lambda *_a: self.optionsChanged.emit())
+
+    def apply_theme(self, spec: ThemeSpec) -> None:
+        tone = "light" if spec.polarity == "dark" else "dark"
+        self.btn_toggle.setIcon(icons.load_ui_icon("sliders", tone))
+        self._sw_no_catalog.apply_theme(spec)
 
     def _on_toggled(self, checked: bool) -> None:
         self.content.setVisible(checked)
@@ -96,6 +107,6 @@ class AdvancedDrawer(QWidget):
         self.lbl_adv_catalog.setText(tr("AdvCatalogPath"))
         self.txt_catalog_path.setPlaceholderText(tr("AdvCatalogPlaceholder"))
         self.btn_catalog_clear.setText(tr("AdvClearCatalog"))
-        self.chk_no_catalog.setText(tr("AdvNoCatalog"))
+        self._sw_no_catalog.lbl_title.setText(tr("AdvNoCatalog"))
         self.lbl_adv_exts.setText(tr("AdvExtraExts"))
         self.txt_extra_exts.setPlaceholderText(tr("AdvExtraExtsPlaceholder"))

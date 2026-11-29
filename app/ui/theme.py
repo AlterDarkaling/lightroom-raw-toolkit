@@ -9,105 +9,264 @@ from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixma
 
 from app.ui import icons
 
-THEME_MODES = ("auto", "light", "dark")
+THEME_IDS = ("auto", "daylight", "darkroom", "mono_light", "mono_dark", "fuji", "kodak")
 
-# Polarity-aware accent presets: (light_accent, light_hover, light_fg, light_soft,
-#                                  dark_accent,  dark_hover,  dark_fg,  dark_soft,
-#                                  light_disabled_bg, dark_disabled_bg)
-ACCENT_PRESETS: dict[str, dict[str, str]] = {
-    "mono": {
-        "i18n": "AccentMono",
-        "l_acc": "#18181B",
-        "l_hov": "#27272A",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(24, 24, 27, 0.08)",
-        "l_dis": "#D4D4D8",
-        "d_acc": "#ECECEF",
-        "d_hov": "#FFFFFF",
-        "d_fg": "#121215",
-        "d_soft": "rgba(236, 236, 239, 0.14)",
-        "d_dis": "#3F3F46",
+THEME_LABELS: dict[str, str] = {
+    "auto": "ThemeAuto",
+    "daylight": "ThemeDaylight",
+    "darkroom": "ThemeDarkroom",
+    "mono_light": "ThemeMonoLight",
+    "mono_dark": "ThemeMonoDark",
+    "fuji": "ThemeFuji",
+    "kodak": "ThemeKodak",
+}
+
+_CONCRETE_THEMES: dict[str, dict[str, str]] = {
+    "daylight": {
+        "polarity": "light",
+        "bg_canvas": "#FFFFFF",
+        "bg_sidebar": "#F5F5F7",
+        "bg_surface": "#FFFFFF",
+        "bg_elevated": "#E9E9EE",
+        "bg_input": "#FFFFFF",
+        "bg_table_alt": "#F9F9FB",
+        "thumb_card_bg": "#F7F7FA",
+        "hairline": "#E5E5EA",
+        "hairline_strong": "#C7C7D1",
+        "text_primary": "#141416",
+        "text_muted": "#6E6E76",
+        "text_disabled": "#9D9DA6",
+        "accent": "#2563EB",
+        "accent_hover": "#1D4ED8",
+        "accent_fg": "#FFFFFF",
+        "accent_soft_bg": "rgba(37, 99, 235, 0.10)",
+        "accent_disabled_bg": "#BFDBFE",
+        "danger": "#DC2626",
+        "danger_hover": "#B91C1C",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#F3E8E8",
+        "danger_disabled_fg": "#B88B8B",
+        "ok_fg": "#15803D",
+        "ok_bg": "#EAF7EF",
+        "err_fg": "#B91C1C",
+        "lock_bg": "#FEF2F2",
+        "lock_fg": "#991B1B",
+        "lock_border": "#FECACA",
+        "stale_bg": "#FFFBEB",
+        "stale_fg": "#92400E",
+        "stale_border": "#FDE68A",
+        "warn_bg": "#FFFBEB",
+        "warn_fg": "#854D0E",
+        "warn_border": "#FDE68A",
+        "lightbox_frame_bg": "#18181B",
     },
-    "cobalt": {
-        "i18n": "AccentCobalt",
-        "l_acc": "#2563EB",
-        "l_hov": "#1D4ED8",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(37, 99, 235, 0.11)",
-        "l_dis": "#BFDBFE",
-        "d_acc": "#4F86F7",
-        "d_hov": "#6B9BFF",
-        "d_fg": "#FFFFFF",
-        "d_soft": "rgba(79, 134, 247, 0.18)",
-        "d_dis": "#1E3A5F",
+    "darkroom": {
+        "polarity": "dark",
+        "bg_canvas": "#101012",
+        "bg_sidebar": "#17171A",
+        "bg_surface": "#1F1F24",
+        "bg_elevated": "#27272D",
+        "bg_input": "#151518",
+        "bg_table_alt": "#141418",
+        "thumb_card_bg": "#18181C",
+        "hairline": "#26262C",
+        "hairline_strong": "#3E3E47",
+        "text_primary": "#F4F4F6",
+        "text_muted": "#9898A2",
+        "text_disabled": "#767684",
+        "accent": "#5E9BFF",
+        "accent_hover": "#7BADFF",
+        "accent_fg": "#0C1526",
+        "accent_soft_bg": "rgba(94, 155, 255, 0.16)",
+        "accent_disabled_bg": "#1F3557",
+        "danger": "#EF4444",
+        "danger_hover": "#F87171",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#2E1A1D",
+        "danger_disabled_fg": "#916268",
+        "ok_fg": "#4ADE80",
+        "ok_bg": "#14291D",
+        "err_fg": "#F87171",
+        "lock_bg": "#2B1417",
+        "lock_fg": "#FCA5A5",
+        "lock_border": "#7F1D1D",
+        "stale_bg": "#282010",
+        "stale_fg": "#FCD34D",
+        "stale_border": "#78350F",
+        "warn_bg": "#211E16",
+        "warn_fg": "#E5C07B",
+        "warn_border": "#4A3B1E",
+        "lightbox_frame_bg": "#0A0A0C",
     },
-    "emerald": {
-        "i18n": "AccentEmerald",
-        "l_acc": "#059669",
-        "l_hov": "#047857",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(5, 150, 105, 0.11)",
-        "l_dis": "#A7F3D0",
-        "d_acc": "#34D399",
-        "d_hov": "#6EE7B7",
-        "d_fg": "#072116",
-        "d_soft": "rgba(52, 211, 153, 0.16)",
-        "d_dis": "#134E3A",
+    "mono_light": {
+        "polarity": "light",
+        "bg_canvas": "#FFFFFF",
+        "bg_sidebar": "#F4F4F5",
+        "bg_surface": "#FFFFFF",
+        "bg_elevated": "#E4E4E7",
+        "bg_input": "#FFFFFF",
+        "bg_table_alt": "#FAFAFA",
+        "thumb_card_bg": "#F4F4F5",
+        "hairline": "#E4E4E7",
+        "hairline_strong": "#C4C4CC",
+        "text_primary": "#111113",
+        "text_muted": "#66666E",
+        "text_disabled": "#9D9DA6",
+        "accent": "#18181B",
+        "accent_hover": "#27272A",
+        "accent_fg": "#FFFFFF",
+        "accent_soft_bg": "rgba(24, 24, 27, 0.08)",
+        "accent_disabled_bg": "#D4D4D8",
+        "danger": "#DC2626",
+        "danger_hover": "#B91C1C",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#ECECEE",
+        "danger_disabled_fg": "#A1A1AA",
+        "ok_fg": "#15803D",
+        "ok_bg": "#EAF7EF",
+        "err_fg": "#B91C1C",
+        "lock_bg": "#FEF2F2",
+        "lock_fg": "#991B1B",
+        "lock_border": "#FECACA",
+        "stale_bg": "#FFFBEB",
+        "stale_fg": "#92400E",
+        "stale_border": "#FDE68A",
+        "warn_bg": "#FFFBEB",
+        "warn_fg": "#854D0E",
+        "warn_border": "#FDE68A",
+        "lightbox_frame_bg": "#18181B",
     },
-    "amber": {
-        "i18n": "AccentAmber",
-        "l_acc": "#B45309",
-        "l_hov": "#92400E",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(180, 83, 9, 0.11)",
-        "l_dis": "#FDE68A",
-        "d_acc": "#F59E0B",
-        "d_hov": "#FBBF24",
-        "d_fg": "#1C1202",
-        "d_soft": "rgba(245, 158, 11, 0.17)",
-        "d_dis": "#5C3D0E",
+    "mono_dark": {
+        "polarity": "dark",
+        "bg_canvas": "#0E0E10",
+        "bg_sidebar": "#161619",
+        "bg_surface": "#1F1F23",
+        "bg_elevated": "#27272C",
+        "bg_input": "#141417",
+        "bg_table_alt": "#131316",
+        "thumb_card_bg": "#17171B",
+        "hairline": "#25252B",
+        "hairline_strong": "#3F3F47",
+        "text_primary": "#FAFAFA",
+        "text_muted": "#9A9AA4",
+        "text_disabled": "#777784",
+        "accent": "#F4F4F5",
+        "accent_hover": "#FFFFFF",
+        "accent_fg": "#111113",
+        "accent_soft_bg": "rgba(244, 244, 245, 0.14)",
+        "accent_disabled_bg": "#3A3A42",
+        "danger": "#EF4444",
+        "danger_hover": "#F87171",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#2B191C",
+        "danger_disabled_fg": "#8F5E64",
+        "ok_fg": "#4ADE80",
+        "ok_bg": "#14291D",
+        "err_fg": "#F87171",
+        "lock_bg": "#2B1417",
+        "lock_fg": "#FCA5A5",
+        "lock_border": "#7F1D1D",
+        "stale_bg": "#282010",
+        "stale_fg": "#FCD34D",
+        "stale_border": "#78350F",
+        "warn_bg": "#201E17",
+        "warn_fg": "#E5C07B",
+        "warn_border": "#4A3B1E",
+        "lightbox_frame_bg": "#08080A",
     },
-    "violet": {
-        "i18n": "AccentViolet",
-        "l_acc": "#6D28D9",
-        "l_hov": "#5B21B6",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(109, 40, 217, 0.11)",
-        "l_dis": "#DDD6FE",
-        "d_acc": "#A78BFA",
-        "d_hov": "#C4B5FD",
-        "d_fg": "#160D2B",
-        "d_soft": "rgba(167, 139, 250, 0.18)",
-        "d_dis": "#3B2866",
+    "fuji": {
+        "polarity": "light",
+        "bg_canvas": "#F7F8F7",
+        "bg_sidebar": "#ECEFED",
+        "bg_surface": "#FFFFFF",
+        "bg_elevated": "#DFE4E0",
+        "bg_input": "#FFFFFF",
+        "bg_table_alt": "#F1F3F1",
+        "thumb_card_bg": "#EFF2F0",
+        "hairline": "#DCE1DD",
+        "hairline_strong": "#BBC4BD",
+        "text_primary": "#161B18",
+        "text_muted": "#5C6860",
+        "text_disabled": "#8F9C93",
+        "accent": "#1F7A5C",
+        "accent_hover": "#176148",
+        "accent_fg": "#FFFFFF",
+        "accent_soft_bg": "rgba(31, 122, 92, 0.11)",
+        "accent_disabled_bg": "#C2DCD2",
+        "danger": "#C83232",
+        "danger_hover": "#A82424",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#E6E8E6",
+        "danger_disabled_fg": "#9CA69E",
+        "ok_fg": "#1B6E4B",
+        "ok_bg": "#E1EFE8",
+        "err_fg": "#B91C1C",
+        "lock_bg": "#FEF2F2",
+        "lock_fg": "#991B1B",
+        "lock_border": "#FECACA",
+        "stale_bg": "#FFFBEB",
+        "stale_fg": "#92400E",
+        "stale_border": "#FDE68A",
+        "warn_bg": "#FFFBEB",
+        "warn_fg": "#854D0E",
+        "warn_border": "#FDE68A",
+        "lightbox_frame_bg": "#151917",
     },
-    "coral": {
-        "i18n": "AccentCoral",
-        "l_acc": "#E11D48",
-        "l_hov": "#BE123C",
-        "l_fg": "#FFFFFF",
-        "l_soft": "rgba(225, 29, 72, 0.10)",
-        "l_dis": "#FECDD3",
-        "d_acc": "#FB7185",
-        "d_hov": "#FDA4AF",
-        "d_fg": "#24070D",
-        "d_soft": "rgba(251, 113, 133, 0.17)",
-        "d_dis": "#6B1D2F",
+    "kodak": {
+        "polarity": "dark",
+        "bg_canvas": "#141210",
+        "bg_sidebar": "#1B1815",
+        "bg_surface": "#24201C",
+        "bg_elevated": "#2D2823",
+        "bg_input": "#181512",
+        "bg_table_alt": "#181512",
+        "thumb_card_bg": "#1C1915",
+        "hairline": "#2D2823",
+        "hairline_strong": "#473F37",
+        "text_primary": "#F5EFE6",
+        "text_muted": "#A69B8D",
+        "text_disabled": "#7C7368",
+        "accent": "#E59A3C",
+        "accent_hover": "#F2AE57",
+        "accent_fg": "#1C1306",
+        "accent_soft_bg": "rgba(229, 154, 60, 0.17)",
+        "accent_disabled_bg": "#4F3819",
+        "danger": "#E05252",
+        "danger_hover": "#F06B6B",
+        "danger_fg": "#FFFFFF",
+        "danger_disabled_bg": "#311E1D",
+        "danger_disabled_fg": "#946A68",
+        "ok_fg": "#6EE7B7",
+        "ok_bg": "#192B21",
+        "err_fg": "#FCA5A5",
+        "lock_bg": "#2B1417",
+        "lock_fg": "#FCA5A5",
+        "lock_border": "#7F1D1D",
+        "stale_bg": "#2B2212",
+        "stale_fg": "#FCD34D",
+        "stale_border": "#78350F",
+        "warn_bg": "#241E14",
+        "warn_fg": "#E5C07B",
+        "warn_border": "#524020",
+        "lightbox_frame_bg": "#0C0B0A",
     },
 }
 
 
 @dataclass(frozen=True)
 class ThemeSpec:
-    polarity: str  # 'light' or 'dark'
-    accent_key: str
-    bg_app: str
+    theme_id: str      # selected preset id (may be 'auto')
+    resolved_id: str   # concrete palette id ('daylight', 'darkroom', ...)
+    polarity: str      # 'light' or 'dark'
+    bg_canvas: str
+    bg_sidebar: str
     bg_surface: str
     bg_elevated: str
     bg_input: str
-    bg_tab_bar: str
+    bg_table_alt: str
     thumb_card_bg: str
-    border: str
-    border_strong: str
+    hairline: str
+    hairline_strong: str
     text_primary: str
     text_muted: str
     text_disabled: str
@@ -122,6 +281,7 @@ class ThemeSpec:
     danger_disabled_bg: str
     danger_disabled_fg: str
     ok_fg: str
+    ok_bg: str
     err_fg: str
     lock_bg: str
     lock_fg: str
@@ -171,107 +331,70 @@ def detect_system_polarity() -> str:
     return "light"
 
 
-def resolve_polarity(theme_mode: str, system_polarity: str | None = None) -> str:
-    mode = (theme_mode or "auto").lower()
-    if mode in ("light", "dark"):
-        return mode
-    if system_polarity in ("light", "dark"):
-        return system_polarity
-    return detect_system_polarity()
+def resolve_theme_id(theme_id: str, system_polarity: str | None = None) -> str:
+    tid = (theme_id or "auto").lower()
+    if tid in _CONCRETE_THEMES:
+        return tid
+    pol = system_polarity if system_polarity in ("light", "dark") else detect_system_polarity()
+    return "darkroom" if pol == "dark" else "daylight"
 
 
-def build_theme_spec(
-    theme_mode: str = "auto",
-    accent_key: str = "mono",
-    system_polarity: str | None = None,
-) -> ThemeSpec:
-    pol = resolve_polarity(theme_mode, system_polarity=system_polarity)
-    acc_key = accent_key if accent_key in ACCENT_PRESETS else "mono"
-    pal = ACCENT_PRESETS[acc_key]
+def build_theme_spec(theme_id: str = "auto", system_polarity: str | None = None) -> ThemeSpec:
+    raw_id = theme_id if theme_id in THEME_IDS else "auto"
+    resolved_id = resolve_theme_id(raw_id, system_polarity=system_polarity)
+    pal = _CONCRETE_THEMES[resolved_id]
+    pol = pal["polarity"]
 
-    if pol == "dark":
-        check_asset = "ui_check_white.png" if pal["d_fg"].upper() == "#FFFFFF" else "ui_check_dark.png"
-        return ThemeSpec(
-            polarity="dark",
-            accent_key=acc_key,
-            bg_app="#121215",
-            bg_surface="#1B1B1F",
-            bg_elevated="#242429",
-            bg_input="#16161A",
-            bg_tab_bar="#18181C",
-            thumb_card_bg="#18181C",
-            border="#2B2B33",
-            border_strong="#3E3E48",
-            text_primary="#F1F1F3",
-            text_muted="#94949F",
-            text_disabled="#7B7B8A",
-            accent=pal["d_acc"],
-            accent_hover=pal["d_hov"],
-            accent_fg=pal["d_fg"],
-            accent_soft_bg=pal["d_soft"],
-            accent_disabled_bg=pal["d_dis"],
-            danger="#EF4444",
-            danger_hover="#F87171",
-            danger_fg="#FFFFFF",
-            danger_disabled_bg="#3A1D21",
-            danger_disabled_fg="#8C5960",
-            ok_fg="#4ADE80",
-            err_fg="#F87171",
-            lock_bg="#2B1417",
-            lock_fg="#FCA5A5",
-            lock_border="#7F1D1D",
-            stale_bg="#292110",
-            stale_fg="#FCD34D",
-            stale_border="#78350F",
-            warn_bg="#201E17",
-            warn_fg="#E5C07B",
-            warn_border="#4A3B1E",
-            lightbox_frame_bg="#0B0B0D",
-            arrow_down_url=icons.resolve_ui_asset_url("ui_chevron_down_light.png"),
-            arrow_up_url=icons.resolve_ui_asset_url("ui_chevron_up_light.png"),
-            check_url=icons.resolve_ui_asset_url(check_asset),
-        )
+    arrow_down = icons.resolve_ui_asset_url(
+        "ui_chevron_down_light.png" if pol == "dark" else "ui_chevron_down_dark.png"
+    )
+    arrow_up = icons.resolve_ui_asset_url(
+        "ui_chevron_up_light.png" if pol == "dark" else "ui_chevron_up_dark.png"
+    )
+    check_file = "ui_check_white.png" if pal["accent_fg"].upper() == "#FFFFFF" else "ui_check_dark.png"
 
-    check_asset = "ui_check_white.png" if pal["l_fg"].upper() == "#FFFFFF" else "ui_check_dark.png"
     return ThemeSpec(
-        polarity="light",
-        accent_key=acc_key,
-        bg_app="#F2F2F4",
-        bg_surface="#FFFFFF",
-        bg_elevated="#E7E7EC",
-        bg_input="#FAFAFB",
-        bg_tab_bar="#E6E6EB",
-        thumb_card_bg="#FFFFFF",
-        border="#D8D8E0",
-        border_strong="#B8B8C4",
-        text_primary="#141417",
-        text_muted="#5C5C66",
-        text_disabled="#A1A1AA",
-        accent=pal["l_acc"],
-        accent_hover=pal["l_hov"],
-        accent_fg=pal["l_fg"],
-        accent_soft_bg=pal["l_soft"],
-        accent_disabled_bg=pal["l_dis"],
-        danger="#DC2626",
-        danger_hover="#B91C1C",
-        danger_fg="#FFFFFF",
-        danger_disabled_bg="#FCA5A5",
-        danger_disabled_fg="#FFFFFF",
-        ok_fg="#15803D",
-        err_fg="#B91C1C",
-        lock_bg="#FEF2F2",
-        lock_fg="#991B1B",
-        lock_border="#FECACA",
-        stale_bg="#FFFBEB",
-        stale_fg="#92400E",
-        stale_border="#FDE68A",
-        warn_bg="#FFFBEB",
-        warn_fg="#854D0E",
-        warn_border="#FDE68A",
-        lightbox_frame_bg="#18181B",
-        arrow_down_url=icons.resolve_ui_asset_url("ui_chevron_down_dark.png"),
-        arrow_up_url=icons.resolve_ui_asset_url("ui_chevron_up_dark.png"),
-        check_url=icons.resolve_ui_asset_url(check_asset),
+        theme_id=raw_id,
+        resolved_id=resolved_id,
+        polarity=pol,
+        bg_canvas=pal["bg_canvas"],
+        bg_sidebar=pal["bg_sidebar"],
+        bg_surface=pal["bg_surface"],
+        bg_elevated=pal["bg_elevated"],
+        bg_input=pal["bg_input"],
+        bg_table_alt=pal["bg_table_alt"],
+        thumb_card_bg=pal["thumb_card_bg"],
+        hairline=pal["hairline"],
+        hairline_strong=pal["hairline_strong"],
+        text_primary=pal["text_primary"],
+        text_muted=pal["text_muted"],
+        text_disabled=pal["text_disabled"],
+        accent=pal["accent"],
+        accent_hover=pal["accent_hover"],
+        accent_fg=pal["accent_fg"],
+        accent_soft_bg=pal["accent_soft_bg"],
+        accent_disabled_bg=pal["accent_disabled_bg"],
+        danger=pal["danger"],
+        danger_hover=pal["danger_hover"],
+        danger_fg=pal["danger_fg"],
+        danger_disabled_bg=pal["danger_disabled_bg"],
+        danger_disabled_fg=pal["danger_disabled_fg"],
+        ok_fg=pal["ok_fg"],
+        ok_bg=pal["ok_bg"],
+        err_fg=pal["err_fg"],
+        lock_bg=pal["lock_bg"],
+        lock_fg=pal["lock_fg"],
+        lock_border=pal["lock_border"],
+        stale_bg=pal["stale_bg"],
+        stale_fg=pal["stale_fg"],
+        stale_border=pal["stale_border"],
+        warn_bg=pal["warn_bg"],
+        warn_fg=pal["warn_fg"],
+        warn_border=pal["warn_border"],
+        lightbox_frame_bg=pal["lightbox_frame_bg"],
+        arrow_down_url=arrow_down,
+        arrow_up_url=arrow_up,
+        check_url=icons.resolve_ui_asset_url(check_file),
     )
 
 
@@ -280,70 +403,263 @@ _QSS_TEMPLATE = Template("""
     font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
 }
 QMainWindow, QDialog {
-    background-color: $bg_app;
+    background-color: $bg_canvas;
     color: $text_primary;
 }
 QWidget {
     color: $text_primary;
+}
+QWidget#CentralRoot {
+    background-color: $bg_canvas;
+}
+QFrame#TopBar {
+    background-color: $bg_sidebar;
+    border: none;
+    border-bottom: 1px solid $hairline;
+}
+QFrame#SidebarRail {
+    background-color: $bg_sidebar;
+    border: none;
+    border-right: 1px solid $hairline;
+}
+QWidget#PhotoCanvas {
+    background-color: $bg_canvas;
+}
+QFrame#CanvasFooter {
+    background-color: $bg_canvas;
+    border: none;
+    border-top: 1px solid $hairline;
+}
+QFrame#Hairline {
+    background-color: $hairline;
+    border: none;
+    min-height: 1px;
+    max-height: 1px;
 }
 QLabel {
     background-color: transparent;
     color: $text_primary;
 }
 QLabel#BrandTitle {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 700;
     color: $text_primary;
     letter-spacing: -0.2px;
 }
-QLabel#MutedLabel, QLabel#DbChips {
+QLabel#MutedLabel {
     color: $text_muted;
     font-size: 12px;
 }
-QLabel#ExifStatus {
+QLabel#SwitchSub {
+    color: $text_muted;
+    font-size: 11px;
+}
+QLabel#StatBig {
+    color: $text_primary;
+    font-size: 13.5px;
+    font-weight: 700;
+}
+QScrollArea#FolderScroll, QScrollArea#FolderScroll QWidget, QWidget#FolderStripHost {
+    background-color: transparent;
+    border: none;
+}
+QFrame#FolderPill {
+    background-color: $bg_surface;
+    border: 1px solid $hairline;
+    border-radius: 8px;
+}
+QFrame#FolderPill:hover {
+    border-color: $hairline_strong;
+}
+QLineEdit#PillInput {
+    background-color: transparent;
+    border: none;
+    padding: 3px 4px;
+    min-height: 20px;
+    color: $text_primary;
+    font-weight: 500;
+}
+QPushButton#PillMiniBtn {
+    background-color: $bg_elevated;
+    color: $text_muted;
+    border: none;
+    border-radius: 5px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 500;
+}
+QPushButton#PillMiniBtn:hover {
+    color: $text_primary;
+}
+QToolButton#StatusCapsule {
+    border-radius: 13px;
+    padding: 4px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border: 1px solid transparent;
+    background-color: $bg_elevated;
+    color: $text_muted;
+}
+QToolButton#StatusCapsule[state="ok"] {
+    background-color: $ok_bg;
+    color: $ok_fg;
+}
+QToolButton#StatusCapsule[state="locked"] {
+    background-color: $lock_bg;
+    color: $lock_fg;
+    border-color: $lock_border;
+}
+QToolButton#StatusCapsule[state="err"] {
+    background-color: $lock_bg;
+    color: $err_fg;
+    border-color: $lock_border;
+}
+QToolButton#StatusCapsule::menu-indicator {
+    image: none;
+    width: 0px;
+}
+QMenu {
+    background-color: $bg_surface;
+    color: $text_primary;
+    border: 1px solid $hairline_strong;
+    border-radius: 10px;
+    padding: 5px;
+}
+QMenu::item {
+    padding: 6px 12px;
+    border-radius: 6px;
+}
+QMenu::item:selected {
+    background-color: $accent_soft_bg;
+}
+QFrame#OptBlock {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 9px;
+}
+QFrame#OptBlock[active="true"] {
+    background-color: $bg_surface;
+    border: 1px solid $hairline;
+}
+QPushButton#FolderChip {
+    background-color: $bg_sidebar;
+    color: $text_primary;
+    border: 1px solid $hairline_strong;
+    border-radius: 8px;
+    padding: 5px 14px;
+    min-height: 18px;
     font-size: 12px;
     font-weight: 600;
-    padding: 2px 8px;
-    border-radius: 10px;
+}
+QPushButton#FolderChip:hover {
+    border-color: $hairline_strong;
+}
+QPushButton#FolderChip:checked {
+    background-color: $accent_soft_bg;
+    border-color: $accent;
+    color: $text_primary;
+    font-weight: 600;
+}
+QFrame#FloatingDock {
     background-color: $bg_surface;
-    border: 1px solid $border;
+    border: 1px solid $hairline_strong;
+    border-radius: 13px;
+}
+QSlider::groove:horizontal {
+    height: 4px;
+    background: $bg_elevated;
+    border-radius: 2px;
+}
+QSlider::handle:horizontal {
+    width: 12px;
+    height: 12px;
+    margin: -4px 0;
+    border-radius: 6px;
+    background: $accent;
+}
+QLabel#SectionTitle {
+    font-size: 12px;
+    font-weight: 700;
+    color: $text_muted;
+    padding-bottom: 2px;
+}
+QLabel#DbPill {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 10px;
+    background-color: $bg_elevated;
+    color: $text_muted;
+}
+QLabel#DbPill[state="ok"] {
+    background-color: $ok_bg;
+    color: $ok_fg;
+}
+QLabel#DbPill[state="locked"] {
+    background-color: $lock_bg;
+    color: $lock_fg;
+}
+QLabel#DbPill[state="warn"] {
+    background-color: $warn_bg;
+    color: $warn_fg;
+}
+QLabel#ExifStatus {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 10px;
+    border-radius: 10px;
+    background-color: $bg_elevated;
+    color: $text_muted;
 }
 QLabel#ExifStatus[ok="true"] {
+    background-color: $ok_bg;
     color: $ok_fg;
 }
 QLabel#ExifStatus[ok="false"] {
+    background-color: $lock_bg;
     color: $err_fg;
 }
 QLineEdit, QSpinBox, QDateEdit, QComboBox {
     background-color: $bg_input;
     color: $text_primary;
-    border: 1px solid $border;
-    border-radius: 7px;
-    padding: 5px 9px;
-    min-height: 22px;
+    border: 1px solid $hairline;
+    border-radius: 8px;
+    padding: 4px 10px;
+    min-height: 20px;
     selection-background-color: $accent;
     selection-color: $accent_fg;
 }
 QComboBox {
+    background-color: $bg_surface;
+    border: 1px solid $hairline;
     padding: 5px 28px 5px 10px;
+    font-weight: 500;
+}
+QComboBox:hover, QSpinBox:hover, QDateEdit:hover {
+    border-color: $hairline_strong;
+}
+QComboBox:hover {
+    background-color: $bg_elevated;
 }
 QSpinBox, QDateEdit {
-    padding: 5px 26px 5px 9px;
+    background-color: $bg_canvas;
+    padding: 3px 24px 3px 10px;
+    font-weight: 500;
+    border-radius: 7px;
 }
 QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus {
     border: 1px solid $accent;
 }
 QDateEdit::drop-down {
-    subcontrol-origin: border;
-    subcontrol-position: top right;
-    width: 24px;
-    border-left: 1px solid $border;
-    border-top-right-radius: 6px;
-    border-bottom-right-radius: 6px;
-    background-color: $bg_elevated;
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 22px;
+    border: none;
+    background: transparent;
 }
 QDateEdit::drop-down:hover {
     background-color: $accent_soft_bg;
+    border-radius: 5px;
 }
 QDateEdit::down-arrow {
     image: url($arrow_down_url);
@@ -351,21 +667,22 @@ QDateEdit::down-arrow {
     height: 11px;
 }
 QSpinBox::up-button {
-    subcontrol-origin: border;
+    subcontrol-origin: padding;
     subcontrol-position: top right;
-    width: 20px;
-    border-left: 1px solid $border;
-    border-top-right-radius: 6px;
-    background-color: $bg_elevated;
+    width: 18px;
+    height: 12px;
+    border: none;
+    background: transparent;
+    border-radius: 4px;
 }
 QSpinBox::down-button {
-    subcontrol-origin: border;
+    subcontrol-origin: padding;
     subcontrol-position: bottom right;
-    width: 20px;
-    border-left: 1px solid $border;
-    border-top: 1px solid $border;
-    border-bottom-right-radius: 6px;
-    background-color: $bg_elevated;
+    width: 18px;
+    height: 12px;
+    border: none;
+    background: transparent;
+    border-radius: 4px;
 }
 QSpinBox::up-button:hover, QSpinBox::down-button:hover {
     background-color: $accent_soft_bg;
@@ -380,32 +697,36 @@ QSpinBox::down-arrow {
     width: 9px;
     height: 9px;
 }
+QCalendarWidget {
+    background-color: $bg_surface;
+    border: 1px solid $hairline_strong;
+    border-radius: 10px;
+}
 QCalendarWidget QWidget {
     background-color: $bg_surface;
     color: $text_primary;
-    alternate-background-color: $bg_elevated;
+    alternate-background-color: $bg_sidebar;
 }
 QCalendarWidget QWidget#qt_calendar_navigationbar {
-    background-color: $bg_elevated;
-    border-bottom: 1px solid $border;
-    padding: 4px;
+    background-color: $bg_sidebar;
+    border-bottom: 1px solid $hairline;
+    padding: 6px;
 }
 QCalendarWidget QToolButton {
     color: $text_primary;
     background-color: transparent;
-    border: 1px solid transparent;
-    border-radius: 5px;
-    padding: 3px 6px;
+    border: none;
+    border-radius: 6px;
+    padding: 4px 8px;
     font-weight: 600;
 }
 QCalendarWidget QToolButton:hover {
     background-color: $accent_soft_bg;
-    border-color: $border;
 }
 QCalendarWidget QMenu {
     background-color: $bg_surface;
     color: $text_primary;
-    border: 1px solid $border_strong;
+    border: 1px solid $hairline_strong;
 }
 QCalendarWidget QAbstractItemView {
     background-color: $bg_surface;
@@ -413,6 +734,8 @@ QCalendarWidget QAbstractItemView {
     selection-background-color: $accent;
     selection-color: $accent_fg;
     outline: none;
+    border: none;
+    padding: 4px;
 }
 QComboBox::drop-down {
     subcontrol-origin: padding;
@@ -429,8 +752,8 @@ QComboBox::down-arrow {
 QComboBox QAbstractItemView {
     background-color: $bg_surface;
     color: $text_primary;
-    border: 1px solid $border_strong;
-    border-radius: 6px;
+    border: 1px solid $hairline_strong;
+    border-radius: 8px;
     padding: 4px;
     selection-background-color: $accent_soft_bg;
     selection-color: $text_primary;
@@ -439,46 +762,67 @@ QComboBox QAbstractItemView {
 QPushButton {
     background-color: $bg_surface;
     color: $text_primary;
-    border: 1px solid $border;
-    border-radius: 7px;
+    border: 1px solid $hairline;
+    border-radius: 8px;
     padding: 6px 12px;
     font-weight: 500;
 }
 QPushButton:hover {
     background-color: $bg_elevated;
-    border-color: $border_strong;
+    border-color: $hairline_strong;
 }
 QPushButton:pressed {
-    background-color: $bg_tab_bar;
+    background-color: $bg_elevated;
 }
 QPushButton:disabled {
     color: $text_disabled;
-    background-color: $bg_app;
-    border-color: $border;
+    background-color: transparent;
+    border-color: $hairline;
 }
-QFrame#SectionCard {
-    background-color: $bg_input;
-    border: 1px solid $border;
+QPushButton#GhostBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    color: $text_muted;
+    padding: 5px 10px;
+    border-radius: 7px;
+}
+QPushButton#GhostBtn:hover {
+    background-color: $bg_elevated;
+    color: $text_primary;
+}
+QFrame#ModeTrack {
+    background-color: $bg_elevated;
     border-radius: 9px;
 }
-QLabel#SectionTitle {
-    font-size: 11px;
-    font-weight: 700;
+QPushButton#ModeTabBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 8px;
     color: $text_muted;
-    padding-bottom: 2px;
+    font-weight: 500;
+}
+QPushButton#ModeTabBtn:hover {
+    color: $text_primary;
+}
+QPushButton#ModeTabBtn:checked {
+    background-color: $bg_surface;
+    color: $text_primary;
+    border: 1px solid $hairline;
+    font-weight: 600;
 }
 QPushButton#ChipBtn {
     background-color: $bg_surface;
     color: $text_muted;
-    border: 1px solid $border;
+    border: 1px solid $hairline;
     border-radius: 11px;
-    padding: 3px 9px;
+    padding: 3px 10px;
     font-size: 11px;
     font-weight: 500;
 }
 QPushButton#ChipBtn:hover {
     color: $text_primary;
-    border-color: $border_strong;
+    border-color: $hairline_strong;
     background-color: $bg_elevated;
 }
 QPushButton#ChipBtn:checked {
@@ -490,13 +834,15 @@ QPushButton#ChipBtn:checked {
 QPushButton#AdvToggleBtn {
     text-align: left;
     background-color: transparent;
-    border: 1px dashed $border_strong;
+    border: none;
+    border-radius: 7px;
     color: $text_muted;
-    padding: 6px 10px;
+    padding: 5px 6px;
+    font-weight: 500;
 }
 QPushButton#AdvToggleBtn:hover {
     color: $text_primary;
-    background-color: $bg_surface;
+    background-color: $bg_elevated;
 }
 QPushButton#ViewGridBtn {
     border-top-right-radius: 0px;
@@ -519,8 +865,9 @@ QPushButton#PrimaryBtn {
     background-color: $accent;
     color: $accent_fg;
     border: 1px solid $accent;
+    border-radius: 9px;
     font-weight: 600;
-    padding: 7px 14px;
+    padding: 8px 16px;
 }
 QPushButton#PrimaryBtn:hover {
     background-color: $accent_hover;
@@ -535,8 +882,9 @@ QPushButton#DangerBtn {
     background-color: $danger;
     color: $danger_fg;
     border: 1px solid $danger;
+    border-radius: 9px;
     font-weight: 600;
-    padding: 7px 16px;
+    padding: 8px 18px;
 }
 QPushButton#DangerBtn:hover {
     background-color: $danger_hover;
@@ -547,50 +895,6 @@ QPushButton#DangerBtn:disabled {
     border-color: $danger_disabled_bg;
     color: $danger_disabled_fg;
 }
-QTabWidget::pane {
-    border: 1px solid $border;
-    border-radius: 10px;
-    background-color: $bg_surface;
-    padding: 6px;
-    top: -1px;
-}
-QTabBar {
-    background-color: $bg_tab_bar;
-    border-radius: 8px;
-}
-QTabBar::tab {
-    background-color: transparent;
-    color: $text_muted;
-    padding: 7px 11px;
-    margin: 3px;
-    border-radius: 6px;
-    font-weight: 500;
-}
-QTabBar::tab:hover {
-    color: $text_primary;
-    background-color: $accent_soft_bg;
-}
-QTabBar::tab:selected {
-    background-color: $bg_surface;
-    color: $text_primary;
-    font-weight: 600;
-    border-bottom: 2px solid $accent;
-}
-QGroupBox {
-    font-weight: 600;
-    border: 1px solid $border;
-    border-radius: 8px;
-    margin-top: 10px;
-    padding: 14px 10px 10px 10px;
-    background-color: $bg_surface;
-}
-QGroupBox::title {
-    subcontrol-origin: margin;
-    left: 10px;
-    padding: 0 6px;
-    color: $text_muted;
-    font-size: 12px;
-}
 QCheckBox, QRadioButton {
     spacing: 8px;
     color: $text_primary;
@@ -599,9 +903,9 @@ QCheckBox, QRadioButton {
 QCheckBox::indicator, QTableWidget::indicator {
     width: 15px;
     height: 15px;
-    border: 1.5px solid $border_strong;
+    border: 1.5px solid $hairline_strong;
     border-radius: 4px;
-    background-color: $bg_surface;
+    background-color: $bg_input;
 }
 QCheckBox::indicator:hover, QTableWidget::indicator:hover {
     border-color: $accent;
@@ -613,14 +917,14 @@ QCheckBox::indicator:checked, QTableWidget::indicator:checked {
 }
 QCheckBox::indicator:disabled, QTableWidget::indicator:disabled {
     background-color: $bg_elevated;
-    border-color: $border;
+    border-color: $hairline;
 }
 QRadioButton::indicator {
     width: 14px;
     height: 14px;
-    border: 1.5px solid $border_strong;
+    border: 1.5px solid $hairline_strong;
     border-radius: 8px;
-    background-color: $bg_surface;
+    background-color: $bg_input;
 }
 QRadioButton::indicator:hover {
     border-color: $accent;
@@ -633,88 +937,88 @@ QRadioButton::indicator:checked {
         fx: 0.5, fy: 0.5,
         stop: 0 $accent,
         stop: 0.46 $accent,
-        stop: 0.56 $bg_surface,
-        stop: 1.0 $bg_surface
+        stop: 0.56 $bg_input,
+        stop: 1.0 $bg_input
     );
 }
 QTableWidget {
-    background-color: $bg_surface;
-    alternate-background-color: $bg_app;
+    background-color: $bg_canvas;
+    alternate-background-color: $bg_table_alt;
     color: $text_primary;
-    border: 1px solid $border;
-    border-radius: 9px;
-    gridline-color: $border;
+    border: none;
+    gridline-color: transparent;
     outline: none;
 }
 QTableWidget::item {
     padding: 4px 8px;
+    border: none;
 }
 QTableWidget::item:selected {
     background-color: $accent_soft_bg;
     color: $text_primary;
 }
 QHeaderView::section {
-    background-color: $bg_elevated;
+    background-color: $bg_canvas;
     color: $text_muted;
     font-weight: 600;
-    font-size: 12px;
+    font-size: 11.5px;
     border: none;
-    border-bottom: 1px solid $border;
-    border-right: 1px solid $border;
+    border-bottom: 1px solid $hairline;
     padding: 6px 8px;
 }
 QListWidget {
-    background-color: $bg_surface;
+    background-color: $bg_canvas;
     color: $text_primary;
-    border: 1px solid $border;
-    border-radius: 9px;
+    border: 1px solid $hairline;
+    border-radius: 8px;
     padding: 4px;
     outline: none;
 }
 QListWidget#ThumbGrid {
-    background-color: $bg_input;
-    padding: 4px;
+    background-color: $bg_canvas;
+    border: none;
+    padding: 2px;
 }
 QLabel#SummaryCard {
-    background-color: $bg_surface;
+    background-color: $bg_sidebar;
     color: $text_primary;
-    border: 1px solid $border_strong;
-    border-radius: 8px;
-    padding: 9px 13px;
+    border: none;
+    border-radius: 9px;
+    padding: 9px 14px;
     font-weight: 600;
 }
 QLabel#WarningsBanner {
     background-color: $warn_bg;
     color: $warn_fg;
     border: 1px solid $warn_border;
-    border-radius: 7px;
-    padding: 6px 10px;
+    border-radius: 8px;
+    padding: 7px 11px;
     font-size: 12px;
 }
 QLabel#LockBanner {
     background-color: $lock_bg;
     color: $lock_fg;
     border: 1px solid $lock_border;
-    border-radius: 7px;
-    padding: 7px 11px;
+    border-radius: 8px;
+    padding: 7px 12px;
     font-weight: 600;
 }
 QLabel#StaleBanner {
     background-color: $stale_bg;
     color: $stale_fg;
     border: 1px solid $stale_border;
-    border-radius: 7px;
-    padding: 7px 11px;
+    border-radius: 8px;
+    padding: 7px 12px;
 }
 QLabel#LightboxImage {
     background-color: $lightbox_frame_bg;
-    border-radius: 8px;
-    border: 1px solid $border;
+    border-radius: 10px;
+    border: none;
     color: $text_muted;
 }
 QLabel#LightboxMeta {
-    background-color: $bg_surface;
-    border: 1px solid $border;
+    background-color: $bg_sidebar;
+    border: none;
     border-radius: 8px;
     padding: 10px 12px;
     color: $text_primary;
@@ -722,26 +1026,27 @@ QLabel#LightboxMeta {
 QProgressBar {
     background-color: $bg_elevated;
     border: none;
-    border-radius: 4px;
-    min-height: 7px;
-    max-height: 7px;
+    border-radius: 3px;
+    min-height: 6px;
+    max-height: 6px;
     text-align: center;
     color: transparent;
 }
 QProgressBar::chunk {
     background-color: $accent;
-    border-radius: 4px;
+    border-radius: 3px;
 }
 QSplitter::handle {
-    background-color: transparent;
+    background-color: $hairline;
+    height: 1px;
 }
 QScrollBar:vertical {
     background: transparent;
-    width: 9px;
+    width: 8px;
     margin: 2px;
 }
 QScrollBar::handle:vertical {
-    background: $border_strong;
+    background: $hairline_strong;
     border-radius: 4px;
     min-height: 28px;
 }
@@ -753,38 +1058,57 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
     height: 0px;
     background: none;
 }
+QScrollBar:horizontal {
+    background: transparent;
+    height: 5px;
+    margin: 1px 2px 0px 2px;
+}
+QScrollBar::handle:horizontal {
+    background: $hairline_strong;
+    border-radius: 2px;
+    min-width: 28px;
+}
+QScrollBar::handle:horizontal:hover {
+    background: $text_muted;
+}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
+    width: 0px;
+    background: none;
+}
 """)
 
 
-def build_theme(
-    theme_mode: str = "auto",
-    accent_key: str = "mono",
-    system_polarity: str | None = None,
-) -> tuple[ThemeSpec, str]:
-    spec = build_theme_spec(theme_mode, accent_key, system_polarity=system_polarity)
+def build_theme(theme_id: str = "auto", system_polarity: str | None = None) -> tuple[ThemeSpec, str]:
+    spec = build_theme_spec(theme_id, system_polarity=system_polarity)
     qss = _QSS_TEMPLATE.substitute(spec.__dict__)
     return spec, qss
 
 
-def make_accent_swatch_icon(accent_key: str, polarity: str = "light", size: int = 12) -> QIcon:
-    """Create a crisp circular swatch dot (split black/white circle for mono)."""
+def make_theme_swatch_icon(
+    theme_id: str,
+    system_polarity: str | None = None,
+    size: int = 13,
+) -> QIcon:
+    """Create a crisp dual-tone circular swatch representing the complete theme."""
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     rect = pm.rect().adjusted(1, 1, -1, -1)
 
-    if accent_key == "mono":
-        painter.setPen(QPen(QColor("#71717A"), 1.0))
-        painter.setBrush(QColor("#18181B"))
+    if theme_id == "auto":
+        painter.setPen(QPen(QColor("#8E8E98"), 1.0))
+        painter.setBrush(QColor("#FFFFFF"))
         painter.drawPie(rect, 90 * 16, 180 * 16)
-        painter.setBrush(QColor("#F4F4F5"))
+        painter.setBrush(QColor("#17171A"))
         painter.drawPie(rect, -90 * 16, 180 * 16)
     else:
-        pal = ACCENT_PRESETS.get(accent_key, ACCENT_PRESETS["cobalt"])
-        color_hex = pal["d_acc"] if polarity == "dark" else pal["l_acc"]
-        painter.setPen(QPen(QColor(color_hex).darker(125), 1.0))
-        painter.setBrush(QColor(color_hex))
-        painter.drawEllipse(rect)
+        pal = _CONCRETE_THEMES.get(theme_id, _CONCRETE_THEMES["daylight"])
+        painter.setPen(QPen(QColor(pal["hairline_strong"]), 1.0))
+        painter.setBrush(QColor(pal["bg_canvas"]))
+        painter.drawPie(rect, 90 * 16, 180 * 16)
+        painter.setBrush(QColor(pal["accent"]))
+        painter.drawPie(rect, -90 * 16, 180 * 16)
     painter.end()
     return QIcon(pm)

@@ -4,22 +4,26 @@ from datetime import date
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCheckBox,
+    QCalendarWidget,
     QDateEdit,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QRadioButton,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from app.core import logger, planner_clean
 from app.core.models import CleanupPlan
+from app.ui.theme import ThemeSpec
+from app.ui.widgets import SwitchRow
 from app.ui.workflows import (
     ExecContext,
     ExecuteRequest,
@@ -32,101 +36,145 @@ from app.ui.workflows import (
 )
 
 
+def _repolish(widget: QWidget) -> None:
+    st = widget.style()
+    if st is not None:
+        st.unpolish(widget)
+        st.polish(widget)
+
+
+class _OptBlock(QFrame):
+    """Clickable option card highlighting subtly when its radio mode is active."""
+
+    def __init__(self, on_activate: Callable[[], None], parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("OptBlock")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._on_activate = on_activate
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._on_activate()
+        super().mousePressEvent(event)
+
+
 class CleanTab(WorkflowTab):
     """Workflow panel for previewing and recycling unrated RAW files."""
 
-    tab_title_key = "TabClean"
+    tab_title_key = "TabCleanShort"
     requires_exiftool = True
     supports_catalog_lock = True
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 8, 6, 6)
-        lay.setSpacing(10)
+        lay.setContentsMargins(0, 2, 0, 2)
+        lay.setSpacing(12)
 
-        # Card 1: Time Window + Quick Date Presets
-        card_when = QFrame(self)
-        card_when.setObjectName("SectionCard")
-        when_lay = QVBoxLayout(card_when)
-        when_lay.setContentsMargins(12, 10, 12, 10)
-        when_lay.setSpacing(8)
+        # Section 1: Time Window with active Option Cards + 4-column preset chip grids
+        sec_when = QWidget(self)
+        when_lay = QVBoxLayout(sec_when)
+        when_lay.setContentsMargins(0, 0, 0, 0)
+        when_lay.setSpacing(7)
 
-        self.lbl_when_title = QLabel(card_when)
+        self.lbl_when_title = QLabel(sec_when)
         self.lbl_when_title.setObjectName("SectionTitle")
         when_lay.addWidget(self.lbl_when_title)
 
         self.clean_mode_group = QButtonGroup(self)
-        self.rad_clean_date = QRadioButton(card_when)
-        self.rad_clean_recent = QRadioButton(card_when)
+        self.rad_clean_date = QRadioButton(self)
+        self.rad_clean_recent = QRadioButton(self)
         self.rad_clean_date.setChecked(True)
         self.clean_mode_group.addButton(self.rad_clean_date)
         self.clean_mode_group.addButton(self.rad_clean_recent)
 
+        # OptBlock 1: Cutoff date + 4 presets
+        self._block_date = _OptBlock(lambda: self.rad_clean_date.setChecked(True), sec_when)
+        b1_lay = QVBoxLayout(self._block_date)
+        b1_lay.setContentsMargins(10, 8, 10, 9)
+        b1_lay.setSpacing(7)
+
         date_row = QHBoxLayout()
-        date_row.setSpacing(8)
-        self.date_clean_cutoff = QDateEdit(card_when)
+        date_row.setSpacing(6)
+        self.date_clean_cutoff = QDateEdit(self._block_date)
         self.date_clean_cutoff.setCalendarPopup(True)
         self.date_clean_cutoff.setDisplayFormat("yyyy-MM-dd")
-        self.date_clean_cutoff.setMinimumWidth(142)
+        self.date_clean_cutoff.setFixedWidth(136)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
+        if cal := self.date_clean_cutoff.calendarWidget():
+            cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         date_row.addWidget(self.rad_clean_date, stretch=1)
         date_row.addWidget(self.date_clean_cutoff)
-        when_lay.addLayout(date_row)
+        b1_lay.addLayout(date_row)
 
-        preset_row = QHBoxLayout()
-        preset_row.setSpacing(6)
+        preset_grid = QGridLayout()
+        preset_grid.setContentsMargins(0, 0, 0, 0)
+        preset_grid.setSpacing(5)
         self.date_preset_buttons: dict[int, QPushButton] = {}
-        for days in (30, 90, 180, 365):
-            btn = QPushButton(card_when)
+        for col, days in enumerate((30, 90, 180, 365)):
+            btn = QPushButton(self._block_date)
             btn.setObjectName("ChipBtn")
             btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, d=days: self._apply_date_preset(d))
-            preset_row.addWidget(btn)
+            preset_grid.addWidget(btn, 0, col)
             self.date_preset_buttons[days] = btn
-        preset_row.addStretch(1)
-        when_lay.addLayout(preset_row)
+        b1_lay.addLayout(preset_grid)
+        when_lay.addWidget(self._block_date)
+
+        # OptBlock 2: Keep recent N days + 4 presets
+        self._block_recent = _OptBlock(lambda: self.rad_clean_recent.setChecked(True), sec_when)
+        b2_lay = QVBoxLayout(self._block_recent)
+        b2_lay.setContentsMargins(10, 8, 10, 9)
+        b2_lay.setSpacing(7)
 
         rec_row = QHBoxLayout()
-        rec_row.setSpacing(8)
-        self.spin_clean_days = QSpinBox(card_when)
+        rec_row.setSpacing(6)
+        self.spin_clean_days = QSpinBox(self._block_recent)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        self.spin_clean_days.setMinimumWidth(96)
+        self.spin_clean_days.setFixedWidth(98)
         rec_row.addWidget(self.rad_clean_recent, stretch=1)
         rec_row.addWidget(self.spin_clean_days)
-        when_lay.addLayout(rec_row)
+        b2_lay.addLayout(rec_row)
 
-        recent_preset_row = QHBoxLayout()
-        recent_preset_row.setSpacing(6)
+        recent_grid = QGridLayout()
+        recent_grid.setContentsMargins(0, 0, 0, 0)
+        recent_grid.setSpacing(5)
         self.recent_preset_buttons: dict[int, QPushButton] = {}
-        for days in (7, 30, 90, 180):
-            btn = QPushButton(card_when)
+        for col, days in enumerate((7, 30, 90, 180)):
+            btn = QPushButton(self._block_recent)
             btn.setObjectName("ChipBtn")
             btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, d=days: self._apply_recent_preset(d))
-            recent_preset_row.addWidget(btn)
+            recent_grid.addWidget(btn, 0, col)
             self.recent_preset_buttons[days] = btn
-        recent_preset_row.addStretch(1)
-        when_lay.addLayout(recent_preset_row)
-        lay.addWidget(card_when)
+        b2_lay.addLayout(recent_grid)
+        when_lay.addWidget(self._block_recent)
+        lay.addWidget(sec_when)
 
-        # Card 2: Scope & Safety Flags
-        card_safety = QFrame(self)
-        card_safety.setObjectName("SectionCard")
-        safe_lay = QVBoxLayout(card_safety)
-        safe_lay.setContentsMargins(12, 10, 12, 10)
+        sep = QFrame(self)
+        sep.setObjectName("Hairline")
+        lay.addWidget(sep)
+
+        # Section 2: Modern macOS/iOS Sliding Switch Rows
+        sec_safety = QWidget(self)
+        safe_lay = QVBoxLayout(sec_safety)
+        safe_lay.setContentsMargins(0, 0, 0, 0)
         safe_lay.setSpacing(6)
 
-        self.lbl_safety_title = QLabel(card_safety)
+        self.lbl_safety_title = QLabel(sec_safety)
         self.lbl_safety_title.setObjectName("SectionTitle")
         safe_lay.addWidget(self.lbl_safety_title)
 
-        self.chk_clean_use_file_date = QCheckBox(card_safety)
-        self.chk_clean_raw_only = QCheckBox(card_safety)
-        safe_lay.addWidget(self.chk_clean_use_file_date)
-        safe_lay.addWidget(self.chk_clean_raw_only)
-        lay.addWidget(card_safety)
+        self._sw_use_file_date = SwitchRow(sec_safety)
+        self._sw_raw_only = SwitchRow(sec_safety)
+        self.chk_clean_use_file_date = self._sw_use_file_date.switch
+        self.chk_clean_raw_only = self._sw_raw_only.switch
+        safe_lay.addWidget(self._sw_use_file_date)
+        safe_lay.addWidget(self._sw_raw_only)
+        lay.addWidget(sec_safety)
         lay.addStretch(1)
 
         self._sync_preset_highlights()
@@ -144,6 +192,10 @@ class CleanTab(WorkflowTab):
             self.spin_clean_days.valueChanged,
         ):
             sig.connect(lambda *_a: self.optionsChanged.emit())
+
+    def apply_theme(self, spec: ThemeSpec) -> None:
+        self._sw_use_file_date.apply_theme(spec)
+        self._sw_raw_only.apply_theme(spec)
 
     def _apply_date_preset(self, days: int) -> None:
         self.rad_clean_date.setChecked(True)
@@ -167,9 +219,15 @@ class CleanTab(WorkflowTab):
         today = QDate.currentDate()
         cur = self.date_clean_cutoff.date()
         is_date_mode = self.rad_clean_date.isChecked()
+        is_recent_mode = self.rad_clean_recent.isChecked()
+
+        self._block_date.setProperty("active", "true" if is_date_mode else "false")
+        self._block_recent.setProperty("active", "true" if is_recent_mode else "false")
+        _repolish(self._block_date)
+        _repolish(self._block_recent)
+
         for days, btn in self.date_preset_buttons.items():
             btn.setChecked(is_date_mode and cur == today.addDays(-days))
-        is_recent_mode = self.rad_clean_recent.isChecked()
         cur_days = self.spin_clean_days.value()
         for days, btn in self.recent_preset_buttons.items():
             btn.setChecked(is_recent_mode and cur_days == days)
@@ -180,8 +238,10 @@ class CleanTab(WorkflowTab):
         self.rad_clean_date.setText(tr("CleanModeBeforeDate"))
         self.rad_clean_recent.setText(tr("CleanModeRecentDays"))
         self.spin_clean_days.setSuffix(tr("DaysUnit"))
-        self.chk_clean_use_file_date.setText(tr("CleanUseFileDate"))
-        self.chk_clean_raw_only.setText(tr("CleanDeleteRawOnly"))
+        self._sw_use_file_date.lbl_title.setText(tr("CleanUseFileDate"))
+        self._sw_use_file_date.lbl_sub.setText(tr("CleanUseFileDateSub"))
+        self._sw_raw_only.lbl_title.setText(tr("CleanDeleteRawOnly"))
+        self._sw_raw_only.lbl_sub.setText(tr("CleanDeleteRawOnlySub"))
         preset_keys = {30: "DatePreset30", 90: "DatePreset90", 180: "DatePreset180", 365: "DatePreset365"}
         for days, btn in self.date_preset_buttons.items():
             btn.setText(tr(preset_keys[days]))
@@ -215,140 +275,134 @@ class CleanTab(WorkflowTab):
 
         return _job
 
-    def build_idle_snapshot(self, tr: Callable[..., str]) -> PreviewSnapshot:
-        return PreviewSnapshot(
-            groups=[],
-            items=[],
-            summary_text=tr("StatusIdle"),
-            warnings=[],
-            exec_button_text=tr("BtnExecClean", 0, "0 B"),
-            exec_count=0,
-        )
+    def set_plan(self, plan: CleanupPlan | None) -> None:
+        super().set_plan(plan)
 
-    def build_preview_snapshot(self, tr: Callable[..., str]) -> PreviewSnapshot:
-        plan: CleanupPlan | None = self.plan
-        if plan is None:
-            return self.build_idle_snapshot(tr)
+    def has_plan_lock(self) -> bool:
+        return bool(self.plan and self.plan.has_active_lr_lock)
 
-        groups = [
-            PreviewGroupRow(
-                key=grp.group_key,
-                name=grp.group_name,
-                col_target=str(grp.checked_target_count),
-                col_keep=str(grp.kept_rated + grp.kept_raw_only + grp.kept_unknown),
-                col_size=logger.format_size(grp.checked_target_bytes),
-                col_notes="NO-XMP/0-RATED" if grp.has_no_xmp_zero_rated else "",
-                checkable=True,
-                checked=grp.checked,
-            )
-            for grp in plan.groups
-        ]
-
-        items: list[PreviewItemRow] = []
-        for it in plan.items:
-            extras = []
-            if it.delete_sidecars:
-                extras.append("+xmp")
-            if it.acr_path:
-                extras.append("+acr")
-            if it.is_raw_only:
-                extras.append("RAW-only")
-            sz = logger.format_size(it.size_bytes)
-            items.append(
-                PreviewItemRow(
-                    key=str(it.raw_path),
-                    display_name=it.raw_path.name,
-                    thumb_title=f"{it.raw_path.name}\n{sz}",
-                    size_text=sz,
-                    rating_text="0*",
-                    status_text=" ".join(extras),
-                    tooltip=str(it.raw_path),
-                    primary_path=it.raw_path,
-                    companion_images=it.companion_images,
-                    checkable=True,
-                    checked=it.checked,
-                )
-            )
-
-        sz_total = logger.format_size(plan.checked_target_bytes)
-        warns: list[str] = []
-        if plan.no_xmp_zero_group_count > 0:
-            warns.append(tr("WarnNoXmpFolders", plan.no_xmp_zero_group_count))
-        if plan.checked_target_bytes >= 20 * (1024 ** 3):
-            warns.append(tr("WarnLargeTrash", sz_total))
-
-        return PreviewSnapshot(
-            groups=groups,
-            items=items,
-            summary_text=tr(
-                "CleanTargetCount",
-                plan.checked_target_count,
-                sz_total,
-                plan.kept_rated,
-                plan.kept_raw_only,
-                plan.kept_unknown,
-            ),
-            warnings=warns,
-            exec_button_text=tr("BtnExecClean", plan.checked_target_count, sz_total),
-            exec_count=plan.checked_target_count,
-        )
+    def clear_plan_lock_if_stale(self) -> None:
+        if self.plan and self.plan.has_active_lr_lock:
+            self.plan.has_active_lr_lock = False
+            self.stale = True
 
     def toggle_group_check(self, group_key: str, checked: bool) -> bool:
-        if self.plan is None:
+        if not self.plan:
             return False
         planner_clean.set_group_checked(self.plan, group_key, checked)
         return True
 
-    def toggle_item_check(self, item_key: str, checked: bool) -> bool:
-        if self.plan is None:
+    def toggle_item_check(self, raw_path_str: str, checked: bool) -> bool:
+        if not self.plan:
             return False
-        planner_clean.set_item_checked(self.plan, Path(item_key), checked)
+        planner_clean.set_item_checked(self.plan, Path(raw_path_str), checked)
         return True
 
     def set_all_checked(self, checked: bool) -> bool:
-        if self.plan is None:
+        if not self.plan:
             return False
         for it in self.plan.items:
             it.checked = checked
         planner_clean.recalculate_cleanup_plan(self.plan)
         return True
 
-    def inspect_item(self, item_key: str) -> LightboxInfo:
-        path = Path(item_key)
-        if self.plan is not None:
-            match = next((it for it in self.plan.items if it.raw_path == path), None)
-            if match:
-                parts = []
-                if match.companion_images:
-                    parts.append(", ".join(p.name for p in match.companion_images))
-                if match.delete_sidecars:
-                    parts.append(", ".join(p.name for p in match.delete_sidecars))
-                if match.acr_path:
-                    parts.append(match.acr_path.name)
-                return LightboxInfo(path, match.companion_images, "0-rated", "; ".join(parts) or "(RAW-only)")
-        return LightboxInfo(path, (), "", "-")
+    def inspect_item(self, raw_path_str: str) -> LightboxInfo:
+        if self.plan:
+            for it in self.plan.items:
+                if str(it.raw_path) == raw_path_str:
+                    comp_names = [p.name for p in it.companion_images] + [p.name for p in it.delete_sidecars]
+                    return LightboxInfo(
+                        path=it.raw_path,
+                        companions=it.companion_images,
+                        source_text=it.extension,
+                        companions_text=", ".join(comp_names) if comp_names else "-",
+                    )
+        p = Path(raw_path_str)
+        return LightboxInfo(path=p, companions=(), source_text="", companions_text="-")
 
-    def build_execute_request(
-        self, ctx: ExecContext, tr: Callable[..., str]
-    ) -> ExecuteRequest | None:
+    def build_preview_snapshot(self, tr: Callable[..., str]) -> PreviewSnapshot:
+        plan: CleanupPlan | None = self.plan
+        if plan is None:
+            return PreviewSnapshot(
+                groups=[],
+                items=[],
+                summary_text=tr("StatusIdle"),
+                warnings=[],
+                exec_button_text=tr("BtnExecClean", 0, "0 B"),
+                exec_count=0,
+            )
+
+        summary = tr(
+            "CleanTargetCount",
+            plan.checked_target_count,
+            logger.format_size(plan.checked_target_bytes),
+            plan.kept_rated,
+            plan.kept_raw_only,
+            plan.kept_unknown,
+        )
+        warnings: list[str] = []
+        no_xmp_cnt = sum(1 for g in plan.groups if g.checked_target_count > 0 and g.xmp_count == 0 and g.kept_rated == 0)
+        if no_xmp_cnt:
+            warnings.append(tr("WarnNoXmpFolders", no_xmp_cnt))
+        if plan.checked_target_bytes >= 20 * 1024 ** 3:
+            warnings.append(tr("WarnLargeTrash", logger.format_size(plan.checked_target_bytes)))
+
+        groups = [
+            PreviewGroupRow(
+                key=g.group_key,
+                name=g.group_name,
+                checked=g.checked_target_count > 0,
+                checkable=True,
+                col_target=str(g.checked_target_count),
+                col_keep=str(g.kept_rated + g.kept_raw_only + g.kept_unknown),
+                col_size=logger.format_size(g.checked_target_bytes),
+                col_notes="NO-XMP" if (g.xmp_count == 0 and g.kept_rated == 0) else "",
+            )
+            for g in plan.groups
+            if g.items
+        ]
+
+        items = [
+            PreviewItemRow(
+                key=str(it.raw_path),
+                display_name=it.raw_path.name,
+                thumb_title=f"{it.raw_path.name}\n{logger.format_size(it.size_bytes)}",
+                primary_path=it.raw_path,
+                companion_images=it.companion_images,
+                checked=it.checked,
+                checkable=True,
+                size_text=logger.format_size(it.size_bytes),
+                rating_text="0*",
+                status_text="RAW-only" if it.is_raw_only else ("+xmp" if it.delete_sidecars else ""),
+                tooltip=str(it.raw_path),
+            )
+            for it in plan.items
+        ]
+        return PreviewSnapshot(
+            groups=groups,
+            items=items,
+            summary_text=summary,
+            exec_button_text=tr("BtnExecClean", plan.checked_target_count, logger.format_size(plan.checked_target_bytes)),
+            exec_count=plan.checked_target_count,
+            warnings=warnings,
+        )
+
+    def build_execute_request(self, ctx: ExecContext, tr: Callable[..., str]) -> ExecuteRequest | None:
         plan: CleanupPlan | None = self.plan
         if plan is None or plan.checked_target_count <= 0:
             return None
-        confirm = tr(
-            "ConfirmCleanBody",
-            plan.checked_target_count,
-            logger.format_size(plan.checked_target_bytes),
-            plan.checked_sidecar_count,
-            plan.checked_acr_count,
+        targets = [it for it in plan.items if it.checked]
+        xmp_c = sum(len(it.delete_sidecars) for it in targets)
+        acr_c = sum(1 for it in targets if it.acr_path is not None)
+        body = tr("ConfirmCleanBody", len(targets), logger.format_size(plan.checked_target_bytes), xmp_c, acr_c)
+        def _done_status(res, t: Callable[..., str]) -> str:
+            ok_raws, fails, log_p = res
+            return t("StatusCleanDone", ok_raws, len(fails), str(log_p or ""))
+
+        return ExecuteRequest(
+            confirm_body=body,
+            job_fn=lambda prog, cancel: planner_clean.execute_cleanup_plan(
+                plan, project_root=ctx.project_root, progress_cb=prog, cancel_flag=cancel
+            ),
+            format_done_status=_done_status,
         )
-
-        def _job(prog, cancel):
-            return planner_clean.execute_cleanup_plan(
-                plan, ctx.project_root, progress_cb=prog, cancel_flag=cancel
-            )
-
-        def _done_status(res, tr_fn: Callable[..., str]) -> str:
-            ok_cnt, fails, logp = res
-            return tr_fn("StatusCleanDone", ok_cnt, len(fails), str(logp or "-"))
-
-        return ExecuteRequest(confirm, _job, _done_status, refresh_backups_after=False)

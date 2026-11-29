@@ -225,7 +225,75 @@ def generate_ui_control_assets(assets_dir: Path | None = None) -> dict[str, Path
     _save_chevron("ui_chevron_up_light.png", (212, 212, 222, 255), point_up=True)
     _save_check("ui_check_white.png", (255, 255, 255, 255))
     _save_check("ui_check_dark.png", (18, 18, 21, 255))
+
+    tones = {
+        "dark": (78, 78, 88, 255),
+        "light": (212, 212, 224, 255),
+        "white": (255, 255, 255, 255),
+    }
+
+    def _draw_stroke_icon(name_prefix: str, draw_fn, target_tones=("dark", "light")) -> None:
+        sz = 96
+        w = 7
+        for tone in target_tones:
+            rgba = tones[tone]
+            img = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+            dr = ImageDraw.Draw(img)
+            draw_fn(dr, rgba, w)
+            p = d / f"ui_{name_prefix}_{tone}.png"
+            img.resize((24, 24), Image.Resampling.LANCZOS).save(p, format="PNG")
+            out[p.name] = p
+
+    _draw_stroke_icon("folder", lambda dr, c, w: (
+        dr.rounded_rectangle([12, 24, 84, 76], radius=8, outline=c, width=w),
+        dr.line([(12, 36), (84, 36)], fill=c, width=w),
+        dr.polygon([(12, 24), (36, 24), (44, 35), (12, 35)], fill=c),
+    ))
+    _draw_stroke_icon("refresh", lambda dr, c, w: (
+        dr.arc([18, 18, 78, 78], start=35, end=315, fill=c, width=w),
+        dr.polygon([(78, 20), (78, 40), (58, 40)], fill=c),
+    ))
+    _draw_stroke_icon("search", lambda dr, c, w: (
+        dr.ellipse([18, 18, 64, 64], outline=c, width=w),
+        dr.line([(58, 58), (79, 79)], fill=c, width=w + 1),
+    ), target_tones=("dark", "light", "white"))
+    _draw_stroke_icon("trash", lambda dr, c, w: (
+        dr.line([(18, 28), (78, 28)], fill=c, width=w),
+        dr.line([(36, 18), (60, 18)], fill=c, width=w),
+        dr.rounded_rectangle([24, 28, 72, 80], radius=7, outline=c, width=w),
+        dr.line([(40, 42), (40, 66)], fill=c, width=w - 1),
+        dr.line([(56, 42), (56, 66)], fill=c, width=w - 1),
+    ), target_tones=("dark", "light", "white"))
+    _draw_stroke_icon("star", lambda dr, c, w: (
+        dr.polygon([(48, 14), (58, 36), (82, 39), (64, 55), (69, 79), (48, 67), (27, 79), (32, 55), (14, 39), (38, 36)], outline=c, width=w - 1)
+    ))
+    _draw_stroke_icon("undo", lambda dr, c, w: (
+        dr.arc([22, 26, 76, 78], start=210, end=30, fill=c, width=w),
+        dr.polygon([(16, 46), (34, 32), (34, 54)], fill=c),
+    ))
+    _draw_stroke_icon("grid", lambda dr, c, w: (
+        dr.rounded_rectangle([16, 16, 42, 42], radius=4, outline=c, width=w),
+        dr.rounded_rectangle([54, 16, 80, 42], radius=4, outline=c, width=w),
+        dr.rounded_rectangle([16, 54, 42, 80], radius=4, outline=c, width=w),
+        dr.rounded_rectangle([54, 54, 80, 80], radius=4, outline=c, width=w),
+    ), target_tones=("dark", "light", "white"))
+    _draw_stroke_icon("list", lambda dr, c, w: (
+        dr.line([(20, 28), (78, 28)], fill=c, width=w),
+        dr.line([(20, 48), (78, 48)], fill=c, width=w),
+        dr.line([(20, 68), (78, 68)], fill=c, width=w),
+    ), target_tones=("dark", "light", "white"))
+    _draw_stroke_icon("sliders", lambda dr, c, w: (
+        dr.line([(16, 30), (80, 30)], fill=c, width=w - 1),
+        dr.line([(16, 66), (80, 66)], fill=c, width=w - 1),
+        dr.ellipse([50, 20, 68, 38], fill=c),
+        dr.ellipse([28, 56, 46, 74], fill=c),
+    ))
     return out
+
+
+def load_ui_icon(name_prefix: str, tone: str = "dark", assets_dir: Path | None = None) -> QIcon:
+    p = _resolve_assets_dir(assets_dir) / f"ui_{name_prefix}_{tone}.png"
+    return QIcon(str(p)) if p.is_file() else QIcon()
 
 
 def resolve_ui_asset_url(filename: str, assets_dir: Path | None = None) -> str:
