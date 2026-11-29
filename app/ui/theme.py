@@ -277,6 +277,12 @@ QLabel {
     background-color: transparent;
     color: $text_primary;
 }
+QLabel#BrandTitle {
+    font-size: 15px;
+    font-weight: 700;
+    color: $text_primary;
+    letter-spacing: -0.2px;
+}
 QLabel#MutedLabel, QLabel#DbChips {
     color: $text_muted;
     font-size: 12px;

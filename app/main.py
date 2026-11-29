@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from app.ui.icons import load_app_icon
 from app.ui.main_window import MainWindow
 
 
@@ -24,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         app = QApplication(sys.argv[:1])
+    app.setWindowIcon(load_app_icon())
 
     init_root = Path(args.root) if args.root else None
     win = MainWindow(
