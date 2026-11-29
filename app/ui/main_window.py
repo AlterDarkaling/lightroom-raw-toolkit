@@ -179,7 +179,6 @@ class MainWindow(QMainWindow):
         left_lay.setSpacing(8)
 
         self.tab_widget = QTabWidget(self)
-        self.tab_widget.currentChanged.connect(self._on_tab_changed)
         left_lay.addWidget(self.tab_widget)
 
         # Tab 1: Clean RAW
@@ -458,6 +457,7 @@ class MainWindow(QMainWindow):
         self.txt_extra_exts.textChanged.connect(lambda _: self._mark_stale())
         self.txt_rb_target.textChanged.connect(lambda _: self._mark_stale())
         self.chk_no_catalog.toggled.connect(lambda _: self._update_lock_and_exec_state())
+        self.tab_widget.currentChanged.connect(self._on_tab_changed)
 
     def closeEvent(self, event) -> None:  # noqa: N802
         if self._worker and self._worker.isRunning():
