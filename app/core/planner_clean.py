@@ -1,0 +1,412 @@
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from app.core import exif_bridge, logger, platform_paths, ratings_db, trash
+from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
+
+
+def try_parse_date_prefix(name: str) -> date | None:
+    """Parse leading yyyy-MM-dd prefix cleanly; returns None on invalid calendar dates."""
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:$|[^0-9].*)", name)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+
+
+def _norm_folder_key(folder: Path, base_lower: str) -> tuple[str, str]:
+    try:
+        resolved = str(folder.resolve())
+    except OSError:
+        resolved = str(folder)
+    return (os.path.normpath(resolved).rstrip("\\/").lower(), base_lower)
+
+
+def _find_raw_sidecars(
+    raw_path: Path, folder_files_lower: dict[str, Path]
+) -> tuple[tuple[Path, ...], tuple[Path, ...], bool]:
+    base_lower = raw_path.stem.lower()
+    name_lower = raw_path.name.lower()
+    cand_keys = [base_lower + ".xmp", name_lower + ".xmp"]
+
+    delete_list: list[Path] = []
+    read_list: list[Path] = []
+    has_err = False
+    for ck in cand_keys:
+        if ck in folder_files_lower:
+            xp = folder_files_lower[ck]
+            read_list.append(xp)
+            belongs = exif_bridge.sidecar_belongs_to_raw(xp, raw_path, folder_files_lower)
+            if belongs is None:
+                has_err = True
+            elif belongs:
+                delete_list.append(xp)
+    return tuple(delete_list), tuple(read_list), has_err
+
+
+def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
+    """Recalculate checked target counts, sizes, formats, and folder warnings live."""
+    total_count = 0
+    total_bytes = 0
+    total_sidecars = 0
+    total_acr = 0
+    total_raw_only = 0
+    fmt_counts: dict[str, int] = {}
+    no_xmp_groups = 0
+
+    for grp in plan.groups:
+        grp_cnt = 0
+        grp_bytes = 0
+        grp_ro = 0
+        for it in grp.items:
+            if not it.checked:
+                continue
+            grp_cnt += 1
+            grp_bytes += it.size_bytes
+            if it.is_raw_only:
+                grp_ro += 1
+            total_count += 1
+            total_bytes += it.size_bytes
+            total_sidecars += len(it.delete_sidecars)
+            if it.acr_path is not None:
+                total_acr += 1
+            if it.is_raw_only:
+                total_raw_only += 1
+            fmt_counts[it.extension] = fmt_counts.get(it.extension, 0) + 1
+
+        grp.checked_target_count = grp_cnt
+        grp.checked_target_bytes = grp_bytes
+        grp.checked_raw_only_count = grp_ro
+        grp.checked = grp_cnt > 0 and all(it.checked for it in grp.items)
+        grp.has_no_xmp_zero_rated = (grp.xmp_count == 0 and grp.kept_rated == 0 and grp_cnt > 0)
+        if grp.has_no_xmp_zero_rated:
+            no_xmp_groups += 1
+
+    plan.checked_target_count = total_count
+    plan.checked_target_bytes = total_bytes
+    plan.checked_sidecar_count = total_sidecars
+    plan.checked_acr_count = total_acr
+    plan.checked_raw_only_count = total_raw_only
+    plan.checked_format_counts = dict(sorted(fmt_counts.items()))
+    plan.no_xmp_zero_group_count = no_xmp_groups
+    return plan
+
+
+def set_group_checked(plan: CleanupPlan, group_key: str, checked: bool) -> CleanupPlan:
+    for grp in plan.groups:
+        if grp.group_key == group_key:
+            for it in grp.items:
+                it.checked = checked
+            break
+    return recalculate_cleanup_plan(plan)
+
+
+def set_item_checked(plan: CleanupPlan, raw_path: Path, checked: bool) -> CleanupPlan:
+    for it in plan.items:
+        if it.raw_path == raw_path:
+            it.checked = checked
+            break
+    return recalculate_cleanup_plan(plan)
+
+
+def scan_cleanup_plan(
+    root_path: Path,
+    exiftool_path: Path,
+    before_date: date | None = None,
+    keep_recent_days: int | None = None,
+    use_file_date: bool = False,
+    delete_raw_only: bool = False,
+    raw_extensions: list[str] | None = None,
+    explicit_catalog: Path | None = None,
+    no_catalog: bool = False,
+    pixcake_db_root: str | None = None,
+    pixpretty_db_root: str | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_flag: Callable[[], bool] | None = None,
+) -> CleanupPlan:
+    """Scan root_path read-only and build a mutable, previewable CleanupPlan."""
+    root = Path(root_path).resolve()
+    raw_exts = (
+        platform_paths.normalize_extension_list(raw_extensions)
+        if raw_extensions
+        else list(platform_paths.DEFAULT_RAW_EXTENSIONS)
+    )
+    raw_ext_set = set(raw_exts)
+
+    if before_date is not None:
+        cutoff = before_date
+        rule_desc = f"< {cutoff.isoformat()}"
+    elif keep_recent_days is not None and keep_recent_days >= 1:
+        cutoff = date.today() - timedelta(days=keep_recent_days - 1)
+        rule_desc = f"keep {keep_recent_days}d (>= {cutoff.isoformat()})"
+    else:
+        raise ValueError("Either before_date or keep_recent_days >= 1 must be provided")
+
+    db_ratings: dict[tuple[str, str], int] = {}
+    db_labels: list[str] = []
+    lock_warnings: list[str] = []
+    if not no_catalog:
+        db_res = ratings_db.read_all_software_ratings(
+            photo_root=root,
+            explicit_catalog=explicit_catalog,
+            pixcake_db_root=pixcake_db_root,
+            pixpretty_db_root=pixpretty_db_root,
+        )
+        db_ratings = db_res.ratings
+        db_labels = db_res.labels
+        lock_warnings = db_res.lock_warnings
+
+    groups_by_key: dict[str, CleanupGroup] = {}
+    raw_candidates: list[tuple[str, Path, Path, str, tuple[Path, ...], tuple[Path, ...], bool, tuple[Path, ...], Path | None]] = []
+
+    def _collect_dir_files(dir_path: Path) -> list[Path]:
+        try:
+            return [p for p in dir_path.iterdir() if p.is_file()]
+        except OSError:
+            return []
+
+    if use_file_date:
+        flat_key = "__FLAT__"
+        groups_by_key[flat_key] = CleanupGroup(
+            group_key=flat_key,
+            group_name="(All folders / file-date)",
+            folder_path=root,
+            total_raw=0,
+            xmp_count=0,
+            kept_rated=0,
+            kept_unknown=0,
+            kept_raw_only=0,
+        )
+        for cur_dir_str, _, file_names in os.walk(root):
+            if cancel_flag and cancel_flag():
+                break
+            cur_dir = Path(cur_dir_str)
+            files = [cur_dir / fn for fn in file_names]
+            lower_map = {f.name.lower(): f for f in files}
+            xmp_cnt = sum(1 for f in files if f.suffix.lower() == ".xmp")
+            raws: list[Path] = []
+            for f in files:
+                if f.suffix.lower() in raw_ext_set:
+                    try:
+                        if datetime.fromtimestamp(f.stat().st_mtime).date() < cutoff:
+                            raws.append(f)
+                    except OSError:
+                        pass
+            if not raws:
+                continue
+            grp = groups_by_key[flat_key]
+            grp.total_raw += len(raws)
+            grp.xmp_count += xmp_cnt
+            for rf in sorted(raws):
+                base_lower = rf.stem.lower()
+                comps = tuple(
+                    lower_map[base_lower + ce]
+                    for ce in platform_paths.COMPANION_IMAGE_EXTENSIONS
+                    if (base_lower + ce) in lower_map
+                )
+                acr_path = lower_map.get(base_lower + ".acr")
+                del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
+                raw_candidates.append(
+                    (flat_key, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path)
+                )
+    else:
+        for folder in sorted((d for d in root.iterdir() if d.is_dir()), key=lambda p: p.name):
+            if cancel_flag and cancel_flag():
+                break
+            fd = try_parse_date_prefix(folder.name)
+            if fd is None or fd >= cutoff:
+                continue
+
+            gkey = str(folder)
+            folder_raw_cnt = 0
+            folder_xmp_cnt = 0
+            folder_cands = []
+            for cur_dir_str, _, file_names in os.walk(folder):
+                cur_dir = Path(cur_dir_str)
+                files = [cur_dir / fn for fn in file_names]
+                lower_map = {f.name.lower(): f for f in files}
+                raws = [f for f in files if f.suffix.lower() in raw_ext_set]
+                if not raws:
+                    continue
+                folder_raw_cnt += len(raws)
+                folder_xmp_cnt += sum(1 for f in files if f.suffix.lower() == ".xmp")
+                for rf in sorted(raws):
+                    base_lower = rf.stem.lower()
+                    comps = tuple(
+                        lower_map[base_lower + ce]
+                        for ce in platform_paths.COMPANION_IMAGE_EXTENSIONS
+                        if (base_lower + ce) in lower_map
+                    )
+                    acr_path = lower_map.get(base_lower + ".acr")
+                    del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
+                    folder_cands.append(
+                        (gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path)
+                    )
+            if folder_raw_cnt == 0:
+                continue
+            groups_by_key[gkey] = CleanupGroup(
+                group_key=gkey,
+                group_name=folder.name,
+                folder_path=folder,
+                total_raw=folder_raw_cnt,
+                xmp_count=folder_xmp_cnt,
+                kept_rated=0,
+                kept_unknown=0,
+                kept_raw_only=0,
+            )
+            raw_candidates.extend(folder_cands)
+
+    # Filter DB-protected and RAW-only before invoking ExifTool
+    need_exif_cands = []
+    files_to_scan: list[Path] = []
+    owners: list[Path] = []
+
+    kept_rated = 0
+    kept_unknown = 0
+    kept_raw_only = 0
+    kept_by_db_hit = 0
+    raw_ratings: dict[Path, int] = {}
+
+    for cand in raw_candidates:
+        gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path = cand
+        grp = groups_by_key[gkey]
+        cat_key = _norm_folder_key(cur_dir, base_lower)
+        db_rt = db_ratings.get(cat_key, 0)
+        if db_rt >= 1:
+            kept_rated += 1
+            kept_by_db_hit += 1
+            grp.kept_rated += 1
+            continue
+        is_raw_only = len(comps) == 0
+        if not delete_raw_only and is_raw_only:
+            kept_raw_only += 1
+            grp.kept_raw_only += 1
+            continue
+        need_exif_cands.append(cand)
+        if sc_err:
+            raw_ratings[rf] = -1
+        files_to_scan.append(rf)
+        owners.append(rf)
+        for sc in read_sc:
+            files_to_scan.append(sc)
+            owners.append(rf)
+        for comp in comps:
+            files_to_scan.append(comp)
+            owners.append(rf)
+
+    if files_to_scan and not (cancel_flag and cancel_flag()):
+        et_map = exif_bridge.get_file_rating_map(
+            files_to_scan,
+            exiftool_path=exiftool_path,
+            progress_cb=progress_cb,
+            cancel_flag=cancel_flag,
+        )
+        for fp, owner_raw in zip(files_to_scan, owners):
+            r = et_map.get(fp, -1)
+            raw_ratings[owner_raw] = exif_bridge.merge_rating(raw_ratings.get(owner_raw), r)
+
+    all_items: list[CleanupItem] = []
+    for gkey, cur_dir, rf, base_lower, del_sc, _, _, comps, acr_path in need_exif_cands:
+        grp = groups_by_key[gkey]
+        rt = raw_ratings.get(rf, -1)
+        if rt >= 1:
+            kept_rated += 1
+            grp.kept_rated += 1
+            continue
+        if rt < 0:
+            kept_unknown += 1
+            grp.kept_unknown += 1
+            continue
+        try:
+            sz = rf.stat().st_size
+        except OSError:
+            kept_unknown += 1
+            grp.kept_unknown += 1
+            continue
+        is_raw_only = len(comps) == 0
+        item = CleanupItem(
+            raw_path=rf,
+            group_key=gkey,
+            folder_path=cur_dir,
+            base_lower=base_lower,
+            size_bytes=sz,
+            extension=rf.suffix.lower(),
+            delete_sidecars=del_sc,
+            companion_images=comps,
+            is_raw_only=is_raw_only,
+            acr_path=acr_path,
+            checked=True,
+        )
+        grp.items.append(item)
+        all_items.append(item)
+
+    plan = CleanupPlan(
+        root_path=root,
+        rule_desc=rule_desc,
+        use_file_date=use_file_date,
+        delete_raw_only=delete_raw_only,
+        db_labels=db_labels,
+        lock_warnings=lock_warnings,
+        has_active_lr_lock=(len(lock_warnings) > 0 and not no_catalog),
+        no_catalog=no_catalog,
+        groups=list(groups_by_key.values()),
+        items=all_items,
+        kept_rated=kept_rated,
+        kept_unknown=kept_unknown,
+        kept_raw_only=kept_raw_only,
+        kept_by_db_hit=kept_by_db_hit,
+    )
+    return recalculate_cleanup_plan(plan)
+
+
+def execute_cleanup_plan(
+    plan: CleanupPlan,
+    project_root: Path,
+    trash_fn: Callable[[str], None] | None = None,
+    progress_cb: Callable[[int, int], None] | None = None,
+    cancel_flag: Callable[[], bool] | None = None,
+) -> tuple[int, list[tuple[Path, str]], Path | None]:
+    """Send all checked RAW items (and paired owned sidecars/.acr) safely to Recycle Bin / Trash."""
+    if plan.has_active_lr_lock and not plan.no_catalog:
+        raise RuntimeError("Active Lightroom lock (.lrcat.lock); close Lightroom or enable NoCatalog first.")
+
+    checked_items = [it for it in plan.items if it.checked]
+    if not checked_items:
+        return 0, [], None
+
+    ok_raws = 0
+    all_fails: list[tuple[Path, str]] = []
+    log_lines = [
+        f"Cleanup Root: {plan.root_path}",
+        f"Rule: {plan.rule_desc}",
+        f"Checked RAW count: {len(checked_items)}",
+    ]
+
+    total = len(checked_items)
+    for idx, it in enumerate(checked_items, 1):
+        if cancel_flag and cancel_flag():
+            log_lines.append("CANCELLED BY USER")
+            break
+        batch: list[Path] = [it.raw_path]
+        batch.extend(it.delete_sidecars)
+        if it.acr_path is not None:
+            batch.append(it.acr_path)
+        moved, failed = trash.move_to_trash(batch, trash_fn=trash_fn)
+        if it.raw_path in moved:
+            ok_raws += 1
+            log_lines.append(f"[TRASHED] {it.raw_path}")
+        for fp, msg in failed:
+            all_fails.append((fp, msg))
+            log_lines.append(f"[FAILED] {fp} :: {msg}")
+        if progress_cb:
+            progress_cb(idx, total)
+
+    log_path = logger.create_operation_log(project_root, "raw_cleanup", log_lines)
+    return ok_raws, all_fails, log_path
