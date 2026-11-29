@@ -168,7 +168,7 @@ try {
     (Get-Item $oldCat).LastWriteTime = (Get-Date).AddDays(-2)
     (Get-Item $newCat).LastWriteTime = (Get-Date).AddDays(-1)
     (Get-Item $bakCat).LastWriteTime = (Get-Date)
-    Assert-True ((Resolve-CatalogPath $null $photoDir) -eq $newCat) 'Resolve-CatalogPath picks newest non-backup .lrcat'
+    Assert-True ((Resolve-CatalogPath $null $photoDir) -eq (Get-LongPath $newCat)) 'Resolve-CatalogPath picks newest non-backup .lrcat'
 
     # Unit: config.local.json round-trip
     $cfgDir = Join-Path $tmpBase 'cfg_test'
@@ -400,7 +400,7 @@ con.close()
     $mfPath = Join-Path $newBackups[0].FullName 'manifest.json'
     Assert-True (Test-Path -LiteralPath $mfPath -PathType Leaf) 'Backup folder contains manifest.json'
     $mfObj = ([IO.File]::ReadAllText($mfPath, [System.Text.Encoding]::UTF8)) | ConvertFrom-Json
-    Assert-True ($mfObj.JpgRoot -eq $e2ePhotos.TrimEnd('\', '/')) 'manifest.json records exact JpgRoot'
+    Assert-True ($mfObj.JpgRoot -eq (Get-LongPath $e2ePhotos).TrimEnd('\', '/')) 'manifest.json records exact JpgRoot'
     $newJpgLogs = @(Get-ChildItem -LiteralPath $logDir -Filter 'jpg_restore_*.log' | Where-Object { $preLogs -notcontains $_.FullName })
     Assert-True ($newJpgLogs.Count -ge 1) 'Restore-RatingToJpg wrote operation log in logs\'
 

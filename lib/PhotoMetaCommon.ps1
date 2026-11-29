@@ -580,6 +580,11 @@ function Test-HasPhotoRootContent([string]$Dir, [bool]$AllowJpg) {
     return $false
 }
 
+function Get-LongPath([string]$Path) {
+    if (-not $Path) { return $Path }
+    try { return [IO.Path]::GetFullPath($Path) } catch { return $Path }
+}
+
 function Resolve-DefaultPhotoRoot([string]$ScriptDir, [bool]$AllowJpg) {
     $baseDir = if ($ScriptDir) { $ScriptDir } else { (Get-Location).Path }
     if (Test-HasPhotoRootContent $baseDir $AllowJpg) { return $baseDir }

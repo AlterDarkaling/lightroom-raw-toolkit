@@ -57,11 +57,11 @@ if (-not (Test-Path -LiteralPath $RootPath -PathType Container)) {
     Write-Host (T 'ErrNoRoot' @($RootPath)) -ForegroundColor Red
     exit 1
 }
-$RootPath = (Resolve-Path -LiteralPath $RootPath).Path
+$RootPath = Get-LongPath (Resolve-Path -LiteralPath $RootPath).Path
 
 $ExifToolPath = Resolve-ExifToolPath -ExplicitPath $ExifToolPath -ProjectRoot $projectRoot -ScriptDir $scriptDir
 $exifOk = Test-Path -LiteralPath $ExifToolPath -PathType Leaf
-if ($exifOk) { $ExifToolPath = (Resolve-Path -LiteralPath $ExifToolPath).Path }
+if ($exifOk) { $ExifToolPath = Get-LongPath (Resolve-Path -LiteralPath $ExifToolPath).Path }
 if (-not $DeleteRated -and -not $exifOk) {
     Write-Host (T 'ErrNoExifTool' @($ExifToolPath)) -ForegroundColor Red
     Write-Host (T 'ErrNoExifToolHint1') -ForegroundColor Red
@@ -77,12 +77,12 @@ if (-not $NoCatalog) {
             Write-Host (T 'ErrNoCatalog' @($CatalogPath)) -ForegroundColor Red
             exit 1
         }
-        $CatalogPath = (Resolve-Path -LiteralPath $CatalogPath).Path
+        $CatalogPath = Get-LongPath (Resolve-Path -LiteralPath $CatalogPath).Path
         $detectedDbLabels.Add($CatalogPath)
     } else {
         $lrCat = Resolve-CatalogPath -ExplicitPath $null -PhotoRoot $RootPath
         if ($lrCat -and (Test-Path -LiteralPath $lrCat -PathType Leaf)) {
-            $CatalogPath = (Resolve-Path -LiteralPath $lrCat).Path
+            $CatalogPath = Get-LongPath (Resolve-Path -LiteralPath $lrCat).Path
             $detectedDbLabels.Add($CatalogPath)
         }
         foreach ($c1 in (Resolve-CaptureOneCatalogPaths -ExplicitPath $null -PhotoRoot $RootPath)) {
@@ -119,12 +119,12 @@ if (-not $BeforeDate -and -not $KeepRecentDays) {
                 Write-Host (T 'ErrNoRoot' @($customRoot)) -ForegroundColor Red
                 exit 1
             }
-            $RootPath = (Resolve-Path -LiteralPath $customRoot).Path
+            $RootPath = Get-LongPath (Resolve-Path -LiteralPath $customRoot).Path
             if (-not $NoCatalog -and -not $explicitCatalog) {
                 $detectedDbLabels.Clear()
                 $CatalogPath = Resolve-CatalogPath -ExplicitPath $null -PhotoRoot $RootPath
                 if ($CatalogPath) {
-                    $CatalogPath = (Resolve-Path -LiteralPath $CatalogPath).Path
+                    $CatalogPath = Get-LongPath (Resolve-Path -LiteralPath $CatalogPath).Path
                     $detectedDbLabels.Add($CatalogPath)
                 }
                 foreach ($c1 in (Resolve-CaptureOneCatalogPaths -ExplicitPath $null -PhotoRoot $RootPath)) {

@@ -52,7 +52,7 @@ if (-not (Test-Path -LiteralPath $JpgRoot -PathType Container)) {
     Write-Host (T 'ErrNoJpgRoot' @($JpgRoot)) -ForegroundColor Red
     exit 1
 }
-$JpgRoot = (Resolve-Path -LiteralPath $JpgRoot).Path.TrimEnd('\', '/')
+$JpgRoot = (Get-LongPath (Resolve-Path -LiteralPath $JpgRoot).Path).TrimEnd('\', '/')
 
 $explicitCatalog = [bool]$CatalogPath
 if ($explicitCatalog) {
@@ -60,7 +60,7 @@ if ($explicitCatalog) {
         Write-Host (T 'ErrNoCatalog' @($CatalogPath)) -ForegroundColor Red
         exit 1
     }
-    $CatalogPath = (Resolve-Path -LiteralPath $CatalogPath).Path
+    $CatalogPath = Get-LongPath (Resolve-Path -LiteralPath $CatalogPath).Path
 } elseif ($NoCatalog) {
     $CatalogPath = $null
 }
@@ -70,7 +70,7 @@ if (-not $ExifToolPath -or -not (Test-Path -LiteralPath $ExifToolPath -PathType 
     Write-Host (T 'ErrNoExifToolJpg') -ForegroundColor Red
     exit 1
 }
-$ExifToolPath = (Resolve-Path -LiteralPath $ExifToolPath).Path
+$ExifToolPath = Get-LongPath (Resolve-Path -LiteralPath $ExifToolPath).Path
 
 $useSidecar = $SidecarOnly.IsPresent
 if (-not $DryRun.IsPresent -and -not $NoConfirm.IsPresent) {
@@ -147,7 +147,7 @@ if ($SubFolder) {
         Write-Host (T 'ErrNoSubFolder' @($candSub)) -ForegroundColor Red
         exit 1
     }
-    $scanRoot = (Resolve-Path -LiteralPath $candSub).Path.TrimEnd('\', '/')
+    $scanRoot = (Get-LongPath (Resolve-Path -LiteralPath $candSub).Path).TrimEnd('\', '/')
     $subLabel = if ($scanRoot -ieq $JpgRoot) {
         '.'
     } elseif ($scanRoot.StartsWith($JpgRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {

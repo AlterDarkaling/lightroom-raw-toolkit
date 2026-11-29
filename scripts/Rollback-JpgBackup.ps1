@@ -78,7 +78,7 @@ if (-not (Test-Path -LiteralPath $BackupDir -PathType Container)) {
     Write-Host (T 'RbErrNoDir' @($BackupDir)) -ForegroundColor Red
     exit 1
 }
-$BackupDir = (Resolve-Path -LiteralPath $BackupDir).Path.TrimEnd('\', '/')
+$BackupDir = (Get-LongPath (Resolve-Path -LiteralPath $BackupDir).Path).TrimEnd('\', '/')
 
 $manifestPath = Join-Path $BackupDir 'manifest.json'
 $targetRoot = $JpgRoot
@@ -92,7 +92,7 @@ if (-not $targetRoot -or -not (Test-Path -LiteralPath $targetRoot -PathType Cont
     Write-Host (T 'RbErrNoTargetRoot') -ForegroundColor Red
     exit 1
 }
-$targetRoot = (Resolve-Path -LiteralPath $targetRoot).Path.TrimEnd('\', '/')
+$targetRoot = (Get-LongPath (Resolve-Path -LiteralPath $targetRoot).Path).TrimEnd('\', '/')
 
 $backupFiles = @(Get-ChildItem -LiteralPath $BackupDir -Recurse -File | Where-Object {
     $_.Name -ine 'manifest.json' -and $_.Length -gt 0

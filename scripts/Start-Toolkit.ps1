@@ -40,13 +40,13 @@ if ($RootPath) {
         Write-Host (T 'ErrNoRoot' @($RootPath)) -ForegroundColor Red
         exit 1
     }
-    $currentRoot = (Resolve-Path -LiteralPath $RootPath).Path
+    $currentRoot = Get-LongPath (Resolve-Path -LiteralPath $RootPath).Path
 } elseif ($localCfg -and $localCfg.LastRoot -and (Test-Path -LiteralPath $localCfg.LastRoot -PathType Container)) {
-    $currentRoot = (Resolve-Path -LiteralPath $localCfg.LastRoot).Path
+    $currentRoot = Get-LongPath (Resolve-Path -LiteralPath $localCfg.LastRoot).Path
 } else {
     $currentRoot = Resolve-DefaultPhotoRoot -ScriptDir $projectRoot -AllowJpg $true
     if (Test-Path -LiteralPath $currentRoot -PathType Container) {
-        $currentRoot = (Resolve-Path -LiteralPath $currentRoot).Path
+        $currentRoot = Get-LongPath (Resolve-Path -LiteralPath $currentRoot).Path
     }
 }
 
@@ -148,7 +148,7 @@ while ($true) {
         $newRoot = $newRoot.Trim().Trim('"')
         if ($newRoot) {
             if (Test-Path -LiteralPath $newRoot -PathType Container) {
-                $currentRoot = (Resolve-Path -LiteralPath $newRoot).Path
+                $currentRoot = Get-LongPath (Resolve-Path -LiteralPath $newRoot).Path
                 Write-Host (T 'BannerSwitchedRoot' @($currentRoot)) -ForegroundColor Green
                 if (-not $NoConfig.IsPresent) {
                     Save-ToolkitLocalConfig -ProjectRoot $projectRoot -LastRoot $currentRoot -Lang $currentLang
