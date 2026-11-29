@@ -78,7 +78,7 @@ class TestSyncAndRollback(unittest.TestCase):
             self.assertEqual(plan.skipped_same_count, 1)
             self.assertEqual(plan.no_rating_count, 1)
 
-            written, failed, bdir, log_path = planner_sync.execute_sync_plan(plan, project_root=proj)
+            written, failed, bdir, log_path = planner_sync.execute_sync_plan(plan, project_root=proj, exiftool_path=self.et)
             self.assertEqual((written, failed), (1, 0))
             self.assertIsNotNone(bdir)
             self.assertIsNotNone(log_path)
@@ -142,7 +142,7 @@ class TestSyncAndRollback(unittest.TestCase):
             self.assertEqual(plan.safety_conflict_count, 1)
             self.assertEqual([it.jpg_path for it in plan.items], [ok_jpg.resolve()])
 
-            written, failed, bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj)
+            written, failed, bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj, exiftool_path=self.et)
             self.assertEqual((written, failed, bdir), (1, 0, None))
             self.assertEqual(_sha256(ok_jpg), ok_hash)
             ok_xmp = d1 / "SC_OK.xmp"
@@ -176,7 +176,7 @@ class TestSyncAndRollback(unittest.TestCase):
             planner_sync.set_sync_item_checked(plan, j1, False)
             self.assertEqual(plan.checked_write_count, 1)
 
-            written, failed, bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj)
+            written, failed, bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj, exiftool_path=self.et)
             self.assertEqual((written, failed), (1, 0))
             assert bdir is not None
             self.assertFalse((bdir / "2026-01-04" / "A.JPG").exists())
