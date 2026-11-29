@@ -3,6 +3,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+VALID_THEME_MODES = ("auto", "light", "dark")
+VALID_THEME_ACCENTS = ("mono", "cobalt", "emerald", "amber", "violet", "coral")
+
 
 def resolve_project_root(start_dir: Path | None = None) -> Path:
     """Resolve toolkit root directory containing lib/, scripts/, or app/."""
@@ -14,9 +17,14 @@ def resolve_project_root(start_dir: Path | None = None) -> Path:
 
 
 def load_local_config(project_root: Path) -> dict[str, str]:
-    """Read config.local.json safely; returns normalized dict with LastRoot and Lang."""
+    """Read config.local.json safely; returns normalized dict with LastRoot, Lang, ThemeMode, ThemeAccent."""
     cfg_path = Path(project_root) / "config.local.json"
-    result: dict[str, str] = {"LastRoot": "", "Lang": "auto"}
+    result: dict[str, str] = {
+        "LastRoot": "",
+        "Lang": "auto",
+        "ThemeMode": "auto",
+        "ThemeAccent": "mono",
+    }
     if not cfg_path.is_file():
         return result
     try:
@@ -27,18 +35,32 @@ def load_local_config(project_root: Path) -> dict[str, str]:
                 result["LastRoot"] = data["LastRoot"]
             if isinstance(data.get("Lang"), str) and data["Lang"] in ("auto", "zh", "en"):
                 result["Lang"] = data["Lang"]
+            if isinstance(data.get("ThemeMode"), str) and data["ThemeMode"] in VALID_THEME_MODES:
+                result["ThemeMode"] = data["ThemeMode"]
+            if isinstance(data.get("ThemeAccent"), str) and data["ThemeAccent"] in VALID_THEME_ACCENTS:
+                result["ThemeAccent"] = data["ThemeAccent"]
     except (OSError, ValueError):
         pass
     return result
 
 
-def save_local_config(project_root: Path, last_root: str | None, lang: str | None) -> Path:
-    """Persist LastRoot and Lang into config.local.json atomically."""
+def save_local_config(
+    project_root: Path,
+    last_root: str | None = None,
+    lang: str | None = None,
+    theme_mode: str | None = None,
+    theme_accent: str | None = None,
+) -> Path:
+    """Persist LastRoot, Lang, ThemeMode, and ThemeAccent into config.local.json cleanly."""
     root = Path(project_root)
     existing = load_local_config(root)
     payload = {
         "LastRoot": last_root if last_root else existing.get("LastRoot", ""),
         "Lang": lang if lang in ("zh", "en", "auto") else existing.get("Lang", "auto"),
+        "ThemeMode": theme_mode if theme_mode in VALID_THEME_MODES else existing.get("ThemeMode", "auto"),
+        "ThemeAccent": (
+            theme_accent if theme_accent in VALID_THEME_ACCENTS else existing.get("ThemeAccent", "mono")
+        ),
     }
     cfg_path = root / "config.local.json"
     cfg_path.write_text(json.dumps(payload, ensure_ascii=False, indent=4), encoding="utf-8")

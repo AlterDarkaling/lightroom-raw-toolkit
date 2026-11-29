@@ -19,6 +19,25 @@ class TestPlatformAndConfig(unittest.TestCase):
             loaded = config.load_local_config(root)
             self.assertEqual(loaded["LastRoot"], str(photo_dir))
             self.assertEqual(loaded["Lang"], "zh")
+            self.assertEqual(loaded["ThemeMode"], "auto")
+            self.assertEqual(loaded["ThemeAccent"], "mono")
+
+    def test_config_theme_roundtrip_and_invalid_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config.save_local_config(root, None, "en", theme_mode="dark", theme_accent="emerald")
+            loaded = config.load_local_config(root)
+            self.assertEqual(loaded["Lang"], "en")
+            self.assertEqual(loaded["ThemeMode"], "dark")
+            self.assertEqual(loaded["ThemeAccent"], "emerald")
+
+            (root / "config.local.json").write_text(
+                '{"LastRoot": "", "Lang": "zh", "ThemeMode": "bogus", "ThemeAccent": "neon"}',
+                encoding="utf-8",
+            )
+            fallback = config.load_local_config(root)
+            self.assertEqual(fallback["ThemeMode"], "auto")
+            self.assertEqual(fallback["ThemeAccent"], "mono")
 
     def test_i18n_key_parity(self) -> None:
         self.assertEqual(set(i18n.MESSAGES["en"].keys()), set(i18n.MESSAGES["zh"].keys()))

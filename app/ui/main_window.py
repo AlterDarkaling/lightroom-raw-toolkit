@@ -5,7 +5,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QPoint, QSize, Qt, QThreadPool, QTimer
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -55,7 +55,8 @@ from app.core.models import (
     ThumbnailResult,
 )
 from app.core.thumbnails import ThumbnailLoader
-from app.ui.widgets import MINIMAL_STYLESHEET, FolderDropEdit, LightboxDialog
+from app.ui import theme
+from app.ui.widgets import FolderDropEdit, LightboxDialog
 from app.workers import TaskWorker, ThumbSignals, ThumbTask
 
 
@@ -78,6 +79,9 @@ class MainWindow(QMainWindow):
         if chosen_lang == "auto" and local_cfg.get("Lang") in ("zh", "en"):
             chosen_lang = local_cfg["Lang"]
         self.lang = i18n.resolve_lang(chosen_lang)
+        self.theme_mode = local_cfg.get("ThemeMode", "auto")
+        self.theme_accent = local_cfg.get("ThemeAccent", "mono")
+        self.effective_polarity = theme.resolve_polarity(self.theme_mode)
 
         if initial_root and Path(initial_root).is_dir():
             self.photo_root = Path(initial_root).resolve()
@@ -108,11 +112,16 @@ class MainWindow(QMainWindow):
         self._thumb_requested_rows: set[int] = set()
 
         self._closing = False
-        self.setStyleSheet(MINIMAL_STYLESHEET)
-        self.resize(1120, 740)
+        self.resize(1160, 760)
         self._build_ui()
+        self._apply_theme()
         self._apply_translations()
         self._render_env_labels()
+        gui_app = QGuiApplication.instance()
+        if isinstance(gui_app, QGuiApplication):
+            hints = gui_app.styleHints()
+            if hints is not None and hasattr(hints, "colorSchemeChanged"):
+                hints.colorSchemeChanged.connect(self._on_system_color_scheme_changed)
         QTimer.singleShot(0, self._initial_async_refresh)
 
     @property
@@ -126,11 +135,12 @@ class MainWindow(QMainWindow):
         central = QWidget(self)
         self.setCentralWidget(central)
         root_lay = QVBoxLayout(central)
-        root_lay.setContentsMargins(12, 12, 12, 10)
-        root_lay.setSpacing(8)
+        root_lay.setContentsMargins(16, 14, 16, 12)
+        root_lay.setSpacing(10)
 
-        # Top folder & status bar
+        # Top folder, theme & utility bar
         top_row = QHBoxLayout()
+        top_row.setSpacing(8)
         self.lbl_folder = QLabel(self)
         self.txt_root = FolderDropEdit(self)
         self.txt_root.setText(str(self.photo_root))
@@ -142,6 +152,23 @@ class MainWindow(QMainWindow):
         self.btn_refresh_db.clicked.connect(self._refresh_env_and_dbs)
         self.btn_install_et = QPushButton(self)
         self.btn_install_et.clicked.connect(self._install_exiftool)
+
+        self.cmb_theme_mode = QComboBox(self)
+        self.cmb_theme_mode.setMinimumWidth(112)
+        for m_key in theme.THEME_MODES:
+            self.cmb_theme_mode.addItem("", m_key)
+        idx_mode = max(0, self.cmb_theme_mode.findData(self.theme_mode))
+        self.cmb_theme_mode.setCurrentIndex(idx_mode)
+        self.cmb_theme_mode.currentIndexChanged.connect(self._on_theme_changed)
+
+        self.cmb_theme_accent = QComboBox(self)
+        self.cmb_theme_accent.setMinimumWidth(118)
+        for a_key in theme.ACCENT_PRESETS:
+            self.cmb_theme_accent.addItem("", a_key)
+        idx_acc = max(0, self.cmb_theme_accent.findData(self.theme_accent))
+        self.cmb_theme_accent.setCurrentIndex(idx_acc)
+        self.cmb_theme_accent.currentIndexChanged.connect(self._on_theme_changed)
+
         self.btn_lang = QPushButton(self)
         self.btn_lang.clicked.connect(self.toggle_language)
 
@@ -150,13 +177,18 @@ class MainWindow(QMainWindow):
         top_row.addWidget(self.btn_browse)
         top_row.addWidget(self.btn_refresh_db)
         top_row.addWidget(self.btn_install_et)
+        top_row.addWidget(self.cmb_theme_mode)
+        top_row.addWidget(self.cmb_theme_accent)
         top_row.addWidget(self.btn_lang)
         root_lay.addLayout(top_row)
 
         info_row = QHBoxLayout()
+        info_row.setSpacing(10)
         self.lbl_db_chips = QLabel(self)
+        self.lbl_db_chips.setObjectName("DbChips")
         self.lbl_db_chips.setWordWrap(True)
         self.lbl_exif_status = QLabel(self)
+        self.lbl_exif_status.setObjectName("ExifStatus")
         info_row.addWidget(self.lbl_db_chips, stretch=1)
         info_row.addWidget(self.lbl_exif_status)
         root_lay.addLayout(info_row)
@@ -302,6 +334,7 @@ class MainWindow(QMainWindow):
 
         # Safe Compatibility / Advanced Drawer (collapsed by default)
         self.btn_adv_toggle = QPushButton(self)
+        self.btn_adv_toggle.setObjectName("AdvToggleBtn")
         self.btn_adv_toggle.setCheckable(True)
         self.btn_adv_toggle.toggled.connect(self._on_adv_toggled)
         left_lay.addWidget(self.btn_adv_toggle)
@@ -358,6 +391,7 @@ class MainWindow(QMainWindow):
         right_lay.addWidget(self.summary_label)
 
         self.warnings_label = QLabel(self)
+        self.warnings_label.setObjectName("WarningsBanner")
         self.warnings_label.setWordWrap(True)
         self.warnings_label.hide()
         right_lay.addWidget(self.warnings_label)
@@ -366,6 +400,8 @@ class MainWindow(QMainWindow):
         right_lay.addWidget(preview_split, stretch=1)
 
         self.folder_table = QTableWidget(0, 5, self)
+        self.folder_table.setAlternatingRowColors(True)
+        self.folder_table.verticalHeader().setVisible(False)
         self.folder_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.folder_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.folder_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -375,13 +411,16 @@ class MainWindow(QMainWindow):
         bottom_wrap = QWidget(self)
         bottom_lay = QVBoxLayout(bottom_wrap)
         bottom_lay.setContentsMargins(0, 4, 0, 0)
-        bottom_lay.setSpacing(4)
+        bottom_lay.setSpacing(6)
 
         view_bar = QHBoxLayout()
+        view_bar.setSpacing(0)
         self.btn_view_grid = QPushButton(self)
+        self.btn_view_grid.setObjectName("ViewGridBtn")
         self.btn_view_grid.setCheckable(True)
         self.btn_view_grid.setChecked(True)
         self.btn_view_list = QPushButton(self)
+        self.btn_view_list.setObjectName("ViewListBtn")
         self.btn_view_list.setCheckable(True)
         self.btn_view_grid.clicked.connect(lambda: self._switch_preview_mode(0))
         self.btn_view_list.clicked.connect(lambda: self._switch_preview_mode(1))
@@ -395,14 +434,16 @@ class MainWindow(QMainWindow):
         view_bar.addWidget(self.btn_view_list)
         view_bar.addStretch(1)
         view_bar.addWidget(self.btn_select_all)
+        view_bar.addSpacing(6)
         view_bar.addWidget(self.btn_unselect_all)
         bottom_lay.addLayout(view_bar)
 
         self.preview_stack = QStackedWidget(self)
         self.thumb_list = QListWidget(self)
+        self.thumb_list.setObjectName("ThumbGrid")
         self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
-        self.thumb_list.setIconSize(QSize(156, 156))
-        self.thumb_list.setGridSize(QSize(184, 200))
+        self.thumb_list.setIconSize(QSize(164, 164))
+        self.thumb_list.setGridSize(QSize(196, 214))
         self.thumb_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.thumb_list.setWordWrap(True)
         self.thumb_list.itemChanged.connect(self._on_thumb_item_changed)
@@ -411,6 +452,8 @@ class MainWindow(QMainWindow):
         self.thumb_list.verticalScrollBar().rangeChanged.connect(lambda _a, _b: self._enqueue_visible_thumbs())
 
         self.item_table = QTableWidget(0, 4, self)
+        self.item_table.setAlternatingRowColors(True)
+        self.item_table.verticalHeader().setVisible(False)
         self.item_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.item_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.item_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -429,6 +472,7 @@ class MainWindow(QMainWindow):
         # Bottom execution & progress footer
         foot_row = QHBoxLayout()
         self.status_label = QLabel(self)
+        self.status_label.setObjectName("MutedLabel")
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setFixedWidth(180)
         self.progress_bar.setRange(0, 100)
@@ -476,6 +520,14 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._closing = True
+        gui_app = QGuiApplication.instance()
+        if isinstance(gui_app, QGuiApplication):
+            hints = gui_app.styleHints()
+            if hints is not None and hasattr(hints, "colorSchemeChanged"):
+                try:
+                    hints.colorSchemeChanged.disconnect(self._on_system_color_scheme_changed)
+                except (RuntimeError, TypeError):
+                    pass
         if self._worker and self._worker.isRunning():
             self._worker.cancel()
             self._worker.wait(2000)
@@ -485,6 +537,44 @@ class MainWindow(QMainWindow):
         self.thumb_loader.cleanup()
         super().closeEvent(event)
 
+    def _apply_theme(self, system_polarity: str | None = None) -> None:
+        spec, qss = theme.build_theme(
+            self.theme_mode, self.theme_accent, system_polarity=system_polarity
+        )
+        self.effective_polarity = spec.polarity
+        self.setStyleSheet(qss)
+        self._refresh_accent_icons()
+        st = self.lbl_exif_status.style()
+        if st is not None:
+            st.unpolish(self.lbl_exif_status)
+            st.polish(self.lbl_exif_status)
+
+    def _refresh_accent_icons(self) -> None:
+        for i in range(self.cmb_theme_accent.count()):
+            a_key = str(self.cmb_theme_accent.itemData(i))
+            self.cmb_theme_accent.setItemIcon(
+                i, theme.make_accent_swatch_icon(a_key, self.effective_polarity)
+            )
+
+    def _on_theme_changed(self, *_args) -> None:
+        self.theme_mode = str(self.cmb_theme_mode.currentData() or "auto")
+        self.theme_accent = str(self.cmb_theme_accent.currentData() or "mono")
+        if not self.no_config:
+            config.save_local_config(
+                self.project_root,
+                str(self.photo_root),
+                self.lang,
+                theme_mode=self.theme_mode,
+                theme_accent=self.theme_accent,
+            )
+        self._apply_theme()
+
+    def _on_system_color_scheme_changed(self, scheme: Qt.ColorScheme) -> None:
+        if self._closing or self.theme_mode != "auto":
+            return
+        sys_pol = theme.polarity_from_qt_scheme(scheme)
+        self._apply_theme(system_polarity=sys_pol)
+
     def _apply_translations(self) -> None:
         self.setWindowTitle(self._tr("AppTitle"))
         self.lbl_folder.setText(self._tr("FolderLabel"))
@@ -493,6 +583,17 @@ class MainWindow(QMainWindow):
         self.btn_refresh_db.setText(self._tr("BtnRefreshDb"))
         self.btn_install_et.setText(self._tr("BtnInstallExif"))
         self.btn_lang.setText(self._tr("BtnSwitchLang"))
+
+        mode_labels = {"auto": "ThemeAuto", "light": "ThemeLight", "dark": "ThemeDark"}
+        for i in range(self.cmb_theme_mode.count()):
+            mk = str(self.cmb_theme_mode.itemData(i))
+            self.cmb_theme_mode.setItemText(i, self._tr(mode_labels.get(mk, "ThemeAuto")))
+        for i in range(self.cmb_theme_accent.count()):
+            ak = str(self.cmb_theme_accent.itemData(i))
+            i18n_key = theme.ACCENT_PRESETS.get(ak, {}).get("i18n", "AccentMono")
+            self.cmb_theme_accent.setItemText(i, self._tr(i18n_key))
+        self._refresh_accent_icons()
+
         self.lr_lock_banner.setText(self._tr("LrLockBanner"))
         self.stale_banner.setText(self._tr("StaleBanner"))
 
@@ -659,12 +760,16 @@ class MainWindow(QMainWindow):
     def _render_env_labels(self) -> None:
         if self.exiftool_path:
             self.lbl_exif_status.setText(self._tr("ExifStatusOk", str(self.exiftool_path)))
-            self.lbl_exif_status.setStyleSheet("color: #166534; font-weight: 600;")
+            self.lbl_exif_status.setProperty("ok", "true")
             self.btn_install_et.hide()
         else:
             self.lbl_exif_status.setText(self._tr("ExifStatusMissing"))
-            self.lbl_exif_status.setStyleSheet("color: #b91c1c; font-weight: 600;")
+            self.lbl_exif_status.setProperty("ok", "false")
             self.btn_install_et.show()
+        st = self.lbl_exif_status.style()
+        if st is not None:
+            st.unpolish(self.lbl_exif_status)
+            st.polish(self.lbl_exif_status)
 
         if not self._discovered_sources:
             self.lbl_db_chips.setText(self._tr("DbChipNone"))

@@ -316,6 +316,42 @@ class TestUiSmoke(unittest.TestCase):
             finally:
                 win.close()
 
+    def test_theme_mode_accent_and_auto_switch_live(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            win = MainWindow(initial_root=root, initial_lang="zh", no_config=True)
+            try:
+                idx_dark = win.cmb_theme_mode.findData("dark")
+                idx_light = win.cmb_theme_mode.findData("light")
+                idx_auto = win.cmb_theme_mode.findData("auto")
+                self.assertGreaterEqual(idx_dark, 0)
+                self.assertGreaterEqual(idx_light, 0)
+                self.assertGreaterEqual(idx_auto, 0)
+
+                win.cmb_theme_mode.setCurrentIndex(idx_dark)
+                self.assertEqual(win.effective_polarity, "dark")
+                self.assertIn("#121215", win.styleSheet())
+
+                idx_emerald = win.cmb_theme_accent.findData("emerald")
+                self.assertGreaterEqual(idx_emerald, 0)
+                win.cmb_theme_accent.setCurrentIndex(idx_emerald)
+                self.assertIn("#34D399", win.styleSheet())
+
+                # Pinned light stays light even when OS reports dark
+                win.cmb_theme_mode.setCurrentIndex(idx_light)
+                self.assertEqual(win.effective_polarity, "light")
+                win._on_system_color_scheme_changed(Qt.ColorScheme.Dark)
+                self.assertEqual(win.effective_polarity, "light")
+
+                # Auto mode tracks OS Dark / Light signals live
+                win.cmb_theme_mode.setCurrentIndex(idx_auto)
+                win._on_system_color_scheme_changed(Qt.ColorScheme.Dark)
+                self.assertEqual(win.effective_polarity, "dark")
+                win._on_system_color_scheme_changed(Qt.ColorScheme.Light)
+                self.assertEqual(win.effective_polarity, "light")
+            finally:
+                win.close()
+
     def test_offline_self_test_exits_zero(self) -> None:
         code = app_main.main(["--offline-self-test", "--no-config"])
         self.assertEqual(code, 0)
