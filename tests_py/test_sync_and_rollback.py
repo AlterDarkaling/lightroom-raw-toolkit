@@ -74,7 +74,7 @@ class TestSyncAndRollback(unittest.TestCase):
                 no_catalog=True,
                 rating_source="files",
             )
-            self.assertEqual([it.jpg_path for it in plan.items], [jpg1])
+            self.assertEqual([it.jpg_path for it in plan.items], [jpg1.resolve()])
             self.assertEqual(plan.skipped_same_count, 1)
             self.assertEqual(plan.no_rating_count, 1)
 
@@ -140,7 +140,7 @@ class TestSyncAndRollback(unittest.TestCase):
                 rating_source="files",
             )
             self.assertEqual(plan.safety_conflict_count, 1)
-            self.assertEqual([it.jpg_path for it in plan.items], [ok_jpg])
+            self.assertEqual([it.jpg_path for it in plan.items], [ok_jpg.resolve()])
 
             written, failed, bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj)
             self.assertEqual((written, failed, bdir), (1, 0, None))

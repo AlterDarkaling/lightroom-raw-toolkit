@@ -99,9 +99,29 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
     return plan
 
 
+def _same_path(a: Path, b: Path) -> bool:
+    if a == b:
+        return True
+    try:
+        return os.path.realpath(a) == os.path.realpath(b)
+    except OSError:
+        return False
+
+
+def _same_group_key(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    if not a or not b or a.startswith("__") or b.startswith("__"):
+        return False
+    try:
+        return os.path.realpath(a) == os.path.realpath(b)
+    except OSError:
+        return False
+
+
 def set_group_checked(plan: CleanupPlan, group_key: str, checked: bool) -> CleanupPlan:
     for grp in plan.groups:
-        if grp.group_key == group_key:
+        if _same_group_key(grp.group_key, group_key):
             for it in grp.items:
                 it.checked = checked
             break
@@ -110,7 +130,7 @@ def set_group_checked(plan: CleanupPlan, group_key: str, checked: bool) -> Clean
 
 def set_item_checked(plan: CleanupPlan, raw_path: Path, checked: bool) -> CleanupPlan:
     for it in plan.items:
-        if it.raw_path == raw_path:
+        if _same_path(it.raw_path, raw_path):
             it.checked = checked
             break
     return recalculate_cleanup_plan(plan)

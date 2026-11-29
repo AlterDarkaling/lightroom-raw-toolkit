@@ -22,7 +22,11 @@ def _open_sqlite_ro(db_path: Path, timeout: float = 5.0) -> sqlite3.Connection:
 
 
 def _norm_dir_lower(path_str: str) -> str:
-    return os.path.normpath(path_str).rstrip("\\/").lower()
+    try:
+        resolved = os.path.realpath(path_str)
+    except OSError:
+        resolved = path_str
+    return os.path.normpath(resolved).rstrip("\\/").lower()
 
 
 def _in_scope(dir_lower: str, scope_lower: str) -> bool:

@@ -22,6 +22,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-gui.txt pyinstaller
 
+      - name: Install official Windows ExifTool into tools/
+        shell: powershell
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Install-ExifTool.ps1
+
       - name: Run PowerShell regression suite
         shell: powershell
         run: |
@@ -33,11 +38,6 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m unittest discover -s tests_py -v
-
-      - name: Install official Windows ExifTool into tools/
-        shell: powershell
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\Install-ExifTool.ps1
 
       - name: Build Windows portable zip and verify .exe
         shell: powershell

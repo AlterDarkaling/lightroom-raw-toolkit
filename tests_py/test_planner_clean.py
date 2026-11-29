@@ -80,17 +80,17 @@ class TestPlannerClean(unittest.TestCase):
             )
 
             target_paths = {it.raw_path for it in plan.items}
-            self.assertEqual(target_paths, {t1_arw, t2_arw})
+            self.assertEqual(target_paths, {t1_arw.resolve(), t2_arw.resolve()})
             self.assertEqual(plan.kept_rated, 1)
             self.assertEqual(plan.kept_raw_only, 1)
             self.assertEqual(plan.kept_unknown, 1)
             self.assertEqual(plan.checked_sidecar_count, 1)
             self.assertEqual(plan.checked_acr_count, 1)
 
-            item1 = next(it for it in plan.items if it.raw_path == t1_arw)
-            item2 = next(it for it in plan.items if it.raw_path == t2_arw)
-            self.assertEqual(item1.delete_sidecars, (t1_xmp,))
-            self.assertEqual(item1.acr_path, t1_acr)
+            item1 = next(it for it in plan.items if it.raw_path == t1_arw.resolve())
+            item2 = next(it for it in plan.items if it.raw_path == t2_arw.resolve())
+            self.assertEqual(item1.delete_sidecars, (t1_xmp.resolve(),))
+            self.assertEqual(item1.acr_path, t1_acr.resolve())
             self.assertEqual(item2.delete_sidecars, ())
 
     def test_mutable_checkbox_recalculation_and_partial_execution(self) -> None:
@@ -142,7 +142,7 @@ class TestPlannerClean(unittest.TestCase):
             )
             self.assertEqual(fails, [])
             self.assertEqual(ok_cnt, 1)
-            self.assertEqual(set(trashed), {a1, x1})
+            self.assertEqual(set(trashed), {a1.resolve(), x1.resolve()})
             self.assertIsNotNone(log_path)
             assert log_path is not None
             self.assertTrue(log_path.is_file())
@@ -216,7 +216,7 @@ class TestPlannerClean(unittest.TestCase):
                 use_file_date=True,
                 no_catalog=True,
             )
-            self.assertEqual([it.raw_path for it in plan.items], [old_raw])
+            self.assertEqual([it.raw_path for it in plan.items], [old_raw.resolve()])
             self.assertEqual(len(plan.groups), 1)
             self.assertTrue(plan.groups[0].has_no_xmp_zero_rated)
             self.assertEqual(plan.no_xmp_zero_group_count, 1)

@@ -61,7 +61,7 @@ def recalculate_sync_plan(plan: SyncPlan) -> SyncPlan:
 
 def set_sync_item_checked(plan: SyncPlan, jpg_path: Path, checked: bool) -> SyncPlan:
     for it in plan.items:
-        if it.jpg_path == jpg_path:
+        if it.jpg_path == jpg_path or os.path.realpath(it.jpg_path) == os.path.realpath(jpg_path):
             it.checked = checked
             break
     return recalculate_sync_plan(plan)
