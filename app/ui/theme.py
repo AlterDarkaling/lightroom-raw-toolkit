@@ -314,6 +314,60 @@ QLineEdit, QSpinBox, QDateEdit, QComboBox {
 QLineEdit:focus, QSpinBox:focus, QDateEdit:focus, QComboBox:focus {
     border: 1px solid $accent;
 }
+QDateEdit::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 24px;
+    border-left: 1px solid $border;
+    border-top-right-radius: 6px;
+    border-bottom-right-radius: 6px;
+    background-color: $bg_elevated;
+}
+QDateEdit::drop-down:hover {
+    background-color: $accent_soft_bg;
+}
+QSpinBox::up-button, QSpinBox::down-button {
+    width: 18px;
+    border-left: 1px solid $border;
+    background-color: $bg_elevated;
+}
+QSpinBox::up-button:hover, QSpinBox::down-button:hover {
+    background-color: $accent_soft_bg;
+}
+QCalendarWidget QWidget {
+    background-color: $bg_surface;
+    color: $text_primary;
+    alternate-background-color: $bg_elevated;
+}
+QCalendarWidget QWidget#qt_calendar_navigationbar {
+    background-color: $bg_elevated;
+    border-bottom: 1px solid $border;
+    padding: 4px;
+}
+QCalendarWidget QToolButton {
+    color: $text_primary;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 3px 6px;
+    font-weight: 600;
+}
+QCalendarWidget QToolButton:hover {
+    background-color: $accent_soft_bg;
+    border-color: $border;
+}
+QCalendarWidget QMenu {
+    background-color: $bg_surface;
+    color: $text_primary;
+    border: 1px solid $border_strong;
+}
+QCalendarWidget QAbstractItemView {
+    background-color: $bg_surface;
+    color: $text_primary;
+    selection-background-color: $accent;
+    selection-color: $accent_fg;
+    outline: none;
+}
 QComboBox::drop-down {
     border: none;
     width: 22px;
@@ -347,6 +401,37 @@ QPushButton:disabled {
     color: $text_disabled;
     background-color: $bg_app;
     border-color: $border;
+}
+QFrame#SectionCard {
+    background-color: $bg_input;
+    border: 1px solid $border;
+    border-radius: 9px;
+}
+QLabel#SectionTitle {
+    font-size: 11px;
+    font-weight: 700;
+    color: $text_muted;
+    padding-bottom: 2px;
+}
+QPushButton#ChipBtn {
+    background-color: $bg_surface;
+    color: $text_muted;
+    border: 1px solid $border;
+    border-radius: 11px;
+    padding: 3px 9px;
+    font-size: 11px;
+    font-weight: 500;
+}
+QPushButton#ChipBtn:hover {
+    color: $text_primary;
+    border-color: $border_strong;
+    background-color: $bg_elevated;
+}
+QPushButton#ChipBtn:checked {
+    background-color: $accent;
+    color: $accent_fg;
+    border-color: $accent;
+    font-weight: 600;
 }
 QPushButton#AdvToggleBtn {
     text-align: left;
@@ -493,15 +578,16 @@ QListWidget {
 }
 QListWidget#ThumbGrid {
     background-color: $bg_input;
-    padding: 8px;
+    padding: 4px;
 }
 QListWidget#ThumbGrid::item {
     background-color: $thumb_card_bg;
     border: 1px solid $border;
-    border-radius: 8px;
-    padding: 6px;
-    margin: 4px;
+    border-radius: 7px;
+    padding: 4px;
+    margin: 2px;
     color: $text_primary;
+    font-size: 11px;
 }
 QListWidget#ThumbGrid::item:hover {
     border-color: $border_strong;

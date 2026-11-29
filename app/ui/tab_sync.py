@@ -6,8 +6,9 @@ from typing import Callable
 from PySide6.QtWidgets import (
     QButtonGroup,
     QComboBox,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QRadioButton,
     QSpinBox,
@@ -38,53 +39,89 @@ class SyncTab(WorkflowTab):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        self.grp_sync = QGroupBox(self)
-        grp_lay = QVBoxLayout(self.grp_sync)
+        lay.setContentsMargins(6, 8, 6, 6)
+        lay.setSpacing(10)
+
+        # Card 1: Write target mode
+        card_mode = QFrame(self)
+        card_mode.setObjectName("SectionCard")
+        mode_lay = QVBoxLayout(card_mode)
+        mode_lay.setContentsMargins(12, 10, 12, 10)
+        mode_lay.setSpacing(6)
+
+        self.lbl_mode_title = QLabel(card_mode)
+        self.lbl_mode_title.setObjectName("SectionTitle")
+        mode_lay.addWidget(self.lbl_mode_title)
 
         self.sync_mode_group = QButtonGroup(self)
-        self.rad_sync_jpg = QRadioButton(self.grp_sync)
-        self.rad_sync_sidecar = QRadioButton(self.grp_sync)
+        self.rad_sync_jpg = QRadioButton(card_mode)
+        self.rad_sync_sidecar = QRadioButton(card_mode)
         self.rad_sync_jpg.setChecked(True)
         self.sync_mode_group.addButton(self.rad_sync_jpg)
         self.sync_mode_group.addButton(self.rad_sync_sidecar)
-        grp_lay.addWidget(self.rad_sync_jpg)
-        grp_lay.addWidget(self.rad_sync_sidecar)
+        mode_lay.addWidget(self.rad_sync_jpg)
+        mode_lay.addWidget(self.rad_sync_sidecar)
+        lay.addWidget(card_mode)
+
+        # Card 2: Folder scope
+        card_scope = QFrame(self)
+        card_scope.setObjectName("SectionCard")
+        scope_lay = QVBoxLayout(card_scope)
+        scope_lay.setContentsMargins(12, 10, 12, 10)
+        scope_lay.setSpacing(7)
+
+        self.lbl_scope_title = QLabel(card_scope)
+        self.lbl_scope_title.setObjectName("SectionTitle")
+        scope_lay.addWidget(self.lbl_scope_title)
 
         self.sync_scope_group = QButtonGroup(self)
-        self.rad_sync_all = QRadioButton(self.grp_sync)
-        self.rad_sync_recent = QRadioButton(self.grp_sync)
-        self.rad_sync_sub = QRadioButton(self.grp_sync)
+        self.rad_sync_all = QRadioButton(card_scope)
+        self.rad_sync_recent = QRadioButton(card_scope)
+        self.rad_sync_sub = QRadioButton(card_scope)
         self.rad_sync_all.setChecked(True)
         self.sync_scope_group.addButton(self.rad_sync_all)
         self.sync_scope_group.addButton(self.rad_sync_recent)
         self.sync_scope_group.addButton(self.rad_sync_sub)
-        grp_lay.addWidget(self.rad_sync_all)
+        scope_lay.addWidget(self.rad_sync_all)
 
         srec_row = QHBoxLayout()
-        self.spin_sync_days = QSpinBox(self.grp_sync)
+        srec_row.setSpacing(8)
+        self.spin_sync_days = QSpinBox(card_scope)
         self.spin_sync_days.setRange(1, 3650)
         self.spin_sync_days.setValue(30)
-        srec_row.addWidget(self.rad_sync_recent)
+        self.spin_sync_days.setMinimumWidth(92)
+        srec_row.addWidget(self.rad_sync_recent, stretch=1)
         srec_row.addWidget(self.spin_sync_days)
-        grp_lay.addLayout(srec_row)
+        scope_lay.addLayout(srec_row)
 
         ssub_row = QHBoxLayout()
-        self.txt_sync_sub = QLineEdit(self.grp_sync)
+        ssub_row.setSpacing(8)
+        self.txt_sync_sub = QLineEdit(card_scope)
         self.txt_sync_sub.setPlaceholderText("2026-11-22")
         ssub_row.addWidget(self.rad_sync_sub)
-        ssub_row.addWidget(self.txt_sync_sub)
-        grp_lay.addLayout(ssub_row)
+        ssub_row.addWidget(self.txt_sync_sub, stretch=1)
+        scope_lay.addLayout(ssub_row)
+        lay.addWidget(card_scope)
 
-        self.cmb_sync_source = QComboBox(self.grp_sync)
+        # Card 3: Rating source
+        card_src = QFrame(self)
+        card_src.setObjectName("SectionCard")
+        src_lay = QVBoxLayout(card_src)
+        src_lay.setContentsMargins(12, 10, 12, 10)
+        src_lay.setSpacing(6)
+
+        self.lbl_source_title = QLabel(card_src)
+        self.lbl_source_title.setObjectName("SectionTitle")
+        src_lay.addWidget(self.lbl_source_title)
+
+        self.cmb_sync_source = QComboBox(card_src)
         self.cmb_sync_source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_sync_source.setMinimumContentsLength(12)
         self.cmb_sync_source.addItem("", "auto")
         self.cmb_sync_source.addItem("", "db")
         self.cmb_sync_source.addItem("", "files")
-        grp_lay.addWidget(self.cmb_sync_source)
-
-        lay.addWidget(self.grp_sync)
+        src_lay.addWidget(self.cmb_sync_source)
+        lay.addWidget(card_src)
         lay.addStretch(1)
 
         for sig in (
@@ -100,11 +137,14 @@ class SyncTab(WorkflowTab):
             sig.connect(lambda *_a: self.optionsChanged.emit())
 
     def retranslate(self, tr: Callable[..., str]) -> None:
-        self.grp_sync.setTitle(tr("SyncModeGroup"))
+        self.lbl_mode_title.setText(tr("SectionSyncMode"))
+        self.lbl_scope_title.setText(tr("SectionSyncScope"))
+        self.lbl_source_title.setText(tr("SectionSyncSource"))
         self.rad_sync_jpg.setText(tr("SyncWriteJpg"))
         self.rad_sync_sidecar.setText(tr("SyncWriteSidecar"))
         self.rad_sync_all.setText(tr("SyncScopeAll"))
         self.rad_sync_recent.setText(tr("SyncScopeRecent"))
+        self.spin_sync_days.setSuffix(tr("DaysUnit"))
         self.rad_sync_sub.setText(tr("SyncScopeSubfolder"))
         self.cmb_sync_source.setItemText(0, tr("SyncSourceAuto"))
         self.cmb_sync_source.setItemText(1, tr("SyncSourceDb"))

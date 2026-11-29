@@ -8,8 +8,11 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
+from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QApplication
 
+from app import main as app_main
+from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
 from app.ui import icons
 from app.ui.advanced_drawer import AdvancedDrawer
 from app.ui.header_bar import HeaderBar
@@ -92,6 +95,52 @@ class TestIconsAndUiModules(unittest.TestCase):
                     self.assertGreaterEqual(win.header_bar.txt_root.width(), 400)
                 finally:
                     win.close()
+
+    def test_darkroom_workbench_date_presets_folder_fit_and_tight_grid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "2026-01-01"
+            folder.mkdir()
+            p1 = folder / "DSC0001.ARW"
+            p1.write_bytes(b"a" * 512)
+            item = CleanupItem(p1, str(folder), folder, "dsc0001", 512, ".arw", (), (), False, None, True)
+            grp = CleanupGroup(str(folder), "2026-01-01", folder, 1, 1, 0, 0, 0, [item], 1, 512)
+            plan = CleanupPlan(
+                root_path=root, rule_desc="< cutoff", use_file_date=False, delete_raw_only=False,
+                db_labels=[], lock_warnings=[], has_active_lr_lock=False, no_catalog=True,
+                groups=[grp], items=[item], kept_rated=0, kept_unknown=0, kept_raw_only=0,
+                kept_by_db_hit=0, checked_target_count=1, checked_target_bytes=512,
+                checked_format_counts={".arw": 1},
+            )
+
+            win = MainWindow(initial_root=root, initial_lang="zh", no_config=True)
+            win.show()
+            QApplication.processEvents()
+            try:
+                # Idle state: 0 folder rows -> folder_table auto-hides (zero giant blank void)
+                self.assertTrue(win.preview_panel.folder_table.isHidden())
+
+                # Tight 3:2 thumbnail contact-sheet sizing
+                gs = win.preview_panel.thumb_list.gridSize()
+                self.assertLessEqual(gs.width(), 186)
+                self.assertLessEqual(gs.height(), 160)
+
+                # Quick date preset chip sets date_clean_cutoff cleanly
+                win.clean_tab.rad_clean_recent.setChecked(True)
+                self.assertIn(90, win.clean_tab.date_preset_buttons)
+                win.clean_tab.date_preset_buttons[90].click()
+                self.assertTrue(win.clean_tab.rad_clean_date.isChecked())
+                self.assertEqual(win.clean_tab.date_clean_cutoff.date(), QDate.currentDate().addDays(-90))
+
+                # 1 folder row -> folder_table shown cleanly with compact maxHeight (<= 110px)
+                win.set_clean_plan(plan)
+                QApplication.processEvents()
+                self.assertFalse(win.preview_panel.folder_table.isHidden())
+                self.assertLessEqual(win.preview_panel.folder_table.maximumHeight(), 110)
+
+                self.assertTrue(callable(getattr(app_main, "_set_windows_app_id", None)))
+            finally:
+                win.close()
 
 
 if __name__ == "__main__":

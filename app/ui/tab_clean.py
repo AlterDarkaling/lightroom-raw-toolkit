@@ -9,8 +9,10 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QDateEdit,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
+    QLabel,
+    QPushButton,
     QRadioButton,
     QSpinBox,
     QVBoxLayout,
@@ -40,41 +42,84 @@ class CleanTab(WorkflowTab):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        self.grp_clean = QGroupBox(self)
-        grp_lay = QVBoxLayout(self.grp_clean)
+        lay.setContentsMargins(6, 8, 6, 6)
+        lay.setSpacing(10)
+
+        # Card 1: Time Window + Quick Date Presets
+        card_when = QFrame(self)
+        card_when.setObjectName("SectionCard")
+        when_lay = QVBoxLayout(card_when)
+        when_lay.setContentsMargins(12, 10, 12, 10)
+        when_lay.setSpacing(8)
+
+        self.lbl_when_title = QLabel(card_when)
+        self.lbl_when_title.setObjectName("SectionTitle")
+        when_lay.addWidget(self.lbl_when_title)
 
         self.clean_mode_group = QButtonGroup(self)
-        self.rad_clean_date = QRadioButton(self.grp_clean)
-        self.rad_clean_recent = QRadioButton(self.grp_clean)
+        self.rad_clean_date = QRadioButton(card_when)
+        self.rad_clean_recent = QRadioButton(card_when)
         self.rad_clean_date.setChecked(True)
         self.clean_mode_group.addButton(self.rad_clean_date)
         self.clean_mode_group.addButton(self.rad_clean_recent)
 
         date_row = QHBoxLayout()
-        self.date_clean_cutoff = QDateEdit(self.grp_clean)
+        date_row.setSpacing(8)
+        self.date_clean_cutoff = QDateEdit(card_when)
         self.date_clean_cutoff.setCalendarPopup(True)
         self.date_clean_cutoff.setDisplayFormat("yyyy-MM-dd")
+        self.date_clean_cutoff.setMinimumWidth(122)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
-        date_row.addWidget(self.rad_clean_date)
+        date_row.addWidget(self.rad_clean_date, stretch=1)
         date_row.addWidget(self.date_clean_cutoff)
-        grp_lay.addLayout(date_row)
+        when_lay.addLayout(date_row)
+
+        preset_row = QHBoxLayout()
+        preset_row.setSpacing(6)
+        self.date_preset_buttons: dict[int, QPushButton] = {}
+        for days in (30, 90, 180, 365):
+            btn = QPushButton(card_when)
+            btn.setObjectName("ChipBtn")
+            btn.setCheckable(True)
+            btn.clicked.connect(lambda _c=False, d=days: self._apply_date_preset(d))
+            preset_row.addWidget(btn)
+            self.date_preset_buttons[days] = btn
+        preset_row.addStretch(1)
+        when_lay.addLayout(preset_row)
 
         rec_row = QHBoxLayout()
-        self.spin_clean_days = QSpinBox(self.grp_clean)
+        rec_row.setSpacing(8)
+        self.spin_clean_days = QSpinBox(card_when)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        rec_row.addWidget(self.rad_clean_recent)
+        self.spin_clean_days.setMinimumWidth(92)
+        rec_row.addWidget(self.rad_clean_recent, stretch=1)
         rec_row.addWidget(self.spin_clean_days)
-        grp_lay.addLayout(rec_row)
+        when_lay.addLayout(rec_row)
+        lay.addWidget(card_when)
 
-        self.chk_clean_use_file_date = QCheckBox(self.grp_clean)
-        self.chk_clean_raw_only = QCheckBox(self.grp_clean)
-        grp_lay.addWidget(self.chk_clean_use_file_date)
-        grp_lay.addWidget(self.chk_clean_raw_only)
-        lay.addWidget(self.grp_clean)
+        # Card 2: Scope & Safety Flags
+        card_safety = QFrame(self)
+        card_safety.setObjectName("SectionCard")
+        safe_lay = QVBoxLayout(card_safety)
+        safe_lay.setContentsMargins(12, 10, 12, 10)
+        safe_lay.setSpacing(6)
+
+        self.lbl_safety_title = QLabel(card_safety)
+        self.lbl_safety_title.setObjectName("SectionTitle")
+        safe_lay.addWidget(self.lbl_safety_title)
+
+        self.chk_clean_use_file_date = QCheckBox(card_safety)
+        self.chk_clean_raw_only = QCheckBox(card_safety)
+        safe_lay.addWidget(self.chk_clean_use_file_date)
+        safe_lay.addWidget(self.chk_clean_raw_only)
+        lay.addWidget(card_safety)
         lay.addStretch(1)
 
+        self._sync_preset_highlights()
+
+        self.date_clean_cutoff.dateChanged.connect(lambda _d: self._on_cutoff_edited())
+        self.rad_clean_date.toggled.connect(lambda _v: self._sync_preset_highlights())
         for sig in (
             self.rad_clean_date.toggled,
             self.rad_clean_recent.toggled,
@@ -85,12 +130,33 @@ class CleanTab(WorkflowTab):
         ):
             sig.connect(lambda *_a: self.optionsChanged.emit())
 
+    def _apply_date_preset(self, days: int) -> None:
+        self.rad_clean_date.setChecked(True)
+        self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-days))
+        self._sync_preset_highlights()
+
+    def _on_cutoff_edited(self) -> None:
+        self.rad_clean_date.setChecked(True)
+        self._sync_preset_highlights()
+
+    def _sync_preset_highlights(self) -> None:
+        today = QDate.currentDate()
+        cur = self.date_clean_cutoff.date()
+        is_date_mode = self.rad_clean_date.isChecked()
+        for days, btn in self.date_preset_buttons.items():
+            btn.setChecked(is_date_mode and cur == today.addDays(-days))
+
     def retranslate(self, tr: Callable[..., str]) -> None:
-        self.grp_clean.setTitle(tr("CleanRuleGroup"))
+        self.lbl_when_title.setText(tr("SectionTimeRange"))
+        self.lbl_safety_title.setText(tr("SectionSafety"))
         self.rad_clean_date.setText(tr("CleanModeBeforeDate"))
         self.rad_clean_recent.setText(tr("CleanModeRecentDays"))
+        self.spin_clean_days.setSuffix(tr("DaysUnit"))
         self.chk_clean_use_file_date.setText(tr("CleanUseFileDate"))
         self.chk_clean_raw_only.setText(tr("CleanDeleteRawOnly"))
+        preset_keys = {30: "DatePreset30", 90: "DatePreset90", 180: "DatePreset180", 365: "DatePreset365"}
+        for days, btn in self.date_preset_buttons.items():
+            btn.setText(tr(preset_keys[days]))
 
     def build_scan_job(self, ctx: ScanContext):
         assert ctx.exiftool_path is not None

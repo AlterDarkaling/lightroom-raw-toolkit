@@ -11,6 +11,20 @@ from app.ui.icons import load_app_icon
 from app.ui.main_window import MainWindow
 
 
+def _set_windows_app_id() -> None:
+    """Assign dedicated Windows AppUserModelID so taskbar displays app_icon instead of pythonw."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "com.lightroomrawtoolkit.app.1.3"
+        )
+    except Exception:
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="RAW & JPG Photo Toolkit Desktop GUI")
     parser.add_argument("--lang", choices=["auto", "zh", "en"], default="auto")
@@ -22,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.offline_self_test:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+    _set_windows_app_id()
     app = QApplication.instance()
     if not isinstance(app, QApplication):
         app = QApplication(sys.argv[:1])

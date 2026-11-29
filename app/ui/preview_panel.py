@@ -68,15 +68,24 @@ class PreviewPanel(QWidget):
         lay.addWidget(self.warnings_label)
 
         split = QSplitter(Qt.Orientation.Vertical, self)
+        self._split = split
         lay.addWidget(split, stretch=1)
 
         self.folder_table = QTableWidget(0, 5, self)
         self.folder_table.setAlternatingRowColors(True)
+        self.folder_table.setShowGrid(False)
         self.folder_table.verticalHeader().setVisible(False)
+        self.folder_table.verticalHeader().setDefaultSectionSize(26)
         self.folder_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.folder_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.folder_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        fhdr = self.folder_table.horizontalHeader()
+        fhdr.setMinimumSectionSize(56)
+        fhdr.setStretchLastSection(False)
+        fhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4):
+            fhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.folder_table.itemChanged.connect(self._on_folder_item_changed)
+        self.folder_table.hide()
         split.addWidget(self.folder_table)
 
         bottom_wrap = QWidget(self)
@@ -113,8 +122,11 @@ class PreviewPanel(QWidget):
         self.thumb_list = QListWidget(self)
         self.thumb_list.setObjectName("ThumbGrid")
         self.thumb_list.setViewMode(QListWidget.ViewMode.IconMode)
-        self.thumb_list.setIconSize(QSize(164, 164))
-        self.thumb_list.setGridSize(QSize(196, 214))
+        self.thumb_list.setIconSize(QSize(164, 112))
+        self.thumb_list.setGridSize(QSize(180, 152))
+        self.thumb_list.setUniformItemSizes(True)
+        self.thumb_list.setMovement(QListWidget.Movement.Static)
+        self.thumb_list.setSpacing(2)
         self.thumb_list.setResizeMode(QListWidget.ResizeMode.Adjust)
         self.thumb_list.setWordWrap(True)
         self.thumb_list.itemChanged.connect(self._on_thumb_item_changed)
@@ -176,12 +188,24 @@ class PreviewPanel(QWidget):
             self._thumb_specs.clear()
             self._thumb_requested_rows.clear()
             self.folder_table.setRowCount(0)
+            self.folder_table.hide()
             self.item_table.setRowCount(0)
             self.thumb_list.clear()
             self.summary_label.setText(summary_text)
             self.warnings_label.hide()
         finally:
             self._populating = False
+
+    def _fit_folder_table_height(self, group_count: int) -> None:
+        if group_count <= 0:
+            self.folder_table.hide()
+            return
+        self.folder_table.show()
+        exact_h = min(168, 30 + group_count * 26 + 4)
+        self.folder_table.setMinimumHeight(min(72, exact_h))
+        self.folder_table.setMaximumHeight(exact_h)
+        rem_h = max(360, self.height() - exact_h - 90)
+        self._split.setSizes([exact_h, rem_h])
 
     def render(self, snapshot: PreviewSnapshot) -> None:
         self._preview_gen += 1
@@ -207,6 +231,7 @@ class PreviewPanel(QWidget):
                 self.folder_table.setItem(row, 2, QTableWidgetItem(grp.col_keep))
                 self.folder_table.setItem(row, 3, QTableWidgetItem(grp.col_size))
                 self.folder_table.setItem(row, 4, QTableWidgetItem(grp.col_notes))
+            self._fit_folder_table_height(len(snapshot.groups))
 
             for row, it in enumerate(snapshot.items):
                 self.item_table.insertRow(row)
@@ -316,7 +341,7 @@ class PreviewPanel(QWidget):
                 self._thumb_requested_rows.add(idx)
                 path, companions = self._thumb_specs[idx]
                 task = ThumbTask(
-                    self._preview_gen, self.thumb_loader, path, companions, 160, self.thumb_signals
+                    self._preview_gen, self.thumb_loader, path, companions, 180, self.thumb_signals
                 )
                 self.thumb_pool.start(task)
 
