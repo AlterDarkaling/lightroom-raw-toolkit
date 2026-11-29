@@ -37,6 +37,23 @@ A safe, **Recycle-Bin-first** Windows toolkit for photographers who shoot **RAW 
 
 ## Quick Start
 
+### Option A: Minimalist Desktop Preview GUI (Cross-platform Windows / macOS)
+
+Supports folder drag-and-drop, visual photo thumbnail previews, per-folder/per-file unchecking before execution, and inline ExifTool setup (standalone `.exe` / `.dmg` installers coming in Stage 2).
+
+1. Install Python 3.10+ UI dependencies (one-time):
+   ```bash
+   pip install -r requirements-gui.txt
+   ```
+2. Launch the desktop window:
+   - **Windows**: Double-click **`Start-GUI.bat`** (or drop a photo folder onto it)
+   - **macOS**: Double-click **`Start-GUI.command`** (or run `python3 -m app.main`)
+3. Click **Scan & Preview (Read-Only)**, review folder totals & thumbnails (double-click any item for larger preview), then confirm execution.
+
+> macOS note: Lightroom, Capture One, camera/XMP metadata, and macOS Trash are first-class; PixCake, PixPretty, and Luminar Neo macOS local DB paths are marked experimental until verified on live macOS installs.
+
+### Option B: Windows CLI Menu
+
 **Requirements**: Windows 10 / 11 (ExifTool can be **auto-installed** on first launch; Python 3 or `sqlite3.exe` is used when reading desktop software databases).
 
 1. Double-click **`Start-Toolkit.bat`** (or drag and drop any photo folder onto it).

@@ -37,6 +37,23 @@
 
 ## 快速上手
 
+### 方式 A：极简桌面预览版（跨平台 Windows / macOS）
+
+支持拖拽照片文件夹、直接看缩略图确认待删照片、按文件夹/单张取消勾选，以及一键安装 ExifTool（独立 `.exe` / `.dmg` 安装包将在下一阶段提供）。
+
+1. 安装 Python 3.10+ 依赖（仅需一次）：
+   ```bash
+   pip install -r requirements-gui.txt
+   ```
+2. 启动桌面界面：
+   - **Windows**：双击 **`Start-GUI.bat`**（或把照片目录拖到 `Start-GUI.bat` 图标上）
+   - **macOS**：双击 **`Start-GUI.command`**（或在终端运行 `python3 -m app.main`）
+3. 点击 **“1. 扫描并预览”** 查看分组统计与缩略图（双击缩略图可放大核对），确认无误后再点执行。
+
+> macOS 说明：Lightroom、Capture One、相机机身/XMP 元数据与系统废纸篓已完成跨平台适配；像素蛋糕、影像之匠、Luminar Neo 在 macOS 上的客户端目录为实验性兼容。
+
+### 方式 B：Windows 命令行菜单版
+
 **准备环境**：Windows 10 / 11（首次启动可**自动安装 ExifTool**；读取桌面软件数据库需要 Python 3 或 `sqlite3.exe`）。
 
 1. 双击根目录下的 **`Start-Toolkit.bat`**（或直接把照片文件夹拖到 `Start-Toolkit.bat` 图标上）。
