@@ -19,7 +19,7 @@ from app.ui.preview_panel import PreviewPanel
 from app.ui.tab_clean import CleanTab
 from app.ui.tab_rollback import RollbackTab
 from app.ui.tab_sync import SyncTab
-from app.ui.widgets import SegmentedTabHost
+from app.ui.widgets import ScrollableSidebarArea, SegmentedTabHost
 from app.ui.workflows import ExecContext, ScanContext, WorkflowTab
 from app.workers import TaskWorker
 
@@ -60,13 +60,13 @@ class MainWindow(QMainWindow):
         self._closing = False
 
         self.setWindowIcon(icons.load_app_icon())
-        self.resize(1180, 760)
+        gui_app = QGuiApplication.instance()
+        theme.apply_responsive_window_geometry(self, gui_app)
         self._build_ui()
         self._apply_theme()
         self._apply_translations()
         self.header_bar.set_env_status(self.exiftool_path, self._discovered_sources)
 
-        gui_app = QGuiApplication.instance()
         if isinstance(gui_app, QGuiApplication):
             hints = gui_app.styleHints()
             if hints is not None and hasattr(hints, "colorSchemeChanged"):
@@ -98,15 +98,18 @@ class MainWindow(QMainWindow):
         body_lay.setSpacing(0)
         root_lay.addWidget(body, stretch=1)
 
-        # Slim Left Sidebar (~322px)
         sidebar = QFrame(body)
         sidebar.setObjectName("SidebarRail")
-        sidebar.setFixedWidth(322)
+        sidebar.setFixedWidth(324)
         side_lay = QVBoxLayout(sidebar)
-        side_lay.setContentsMargins(14, 14, 14, 14)
+        side_lay.setContentsMargins(12, 12, 12, 12)
         side_lay.setSpacing(10)
 
-        self.tab_widget = SegmentedTabHost(sidebar)
+        sidebar_scroll = ScrollableSidebarArea(sidebar)
+        side_host = sidebar_scroll.host
+        side_host_lay = sidebar_scroll.content_layout
+
+        self.tab_widget = SegmentedTabHost(side_host)
         self.clean_tab = CleanTab(self)
         self.sync_tab = SyncTab(self)
         self.rollback_tab = RollbackTab(self)
@@ -115,17 +118,20 @@ class MainWindow(QMainWindow):
             self.tab_widget.addTab(tab, "")
             tab.optionsChanged.connect(lambda t=tab: self._on_tab_options_changed(t))
         self.tab_widget.currentChanged.connect(self._on_tab_changed)
-        side_lay.addWidget(self.tab_widget, stretch=1)
+        side_host_lay.addWidget(self.tab_widget)
 
-        adv_sep = QFrame(sidebar)
+        adv_sep = QFrame(side_host)
         adv_sep.setObjectName("Hairline")
-        side_lay.addWidget(adv_sep)
+        side_host_lay.addWidget(adv_sep)
 
-        self.advanced_drawer = AdvancedDrawer(lambda: self.photo_root, parent=sidebar)
+        self.advanced_drawer = AdvancedDrawer(lambda: self.photo_root, parent=side_host)
         self.advanced_drawer.catalogChanged.connect(self._mark_catalog_tabs_stale)
         self.advanced_drawer.optionsChanged.connect(self._mark_catalog_tabs_stale)
         self.advanced_drawer.noCatalogToggled.connect(lambda _v: self._update_lock_and_exec_state())
-        side_lay.addWidget(self.advanced_drawer)
+        side_host_lay.addWidget(self.advanced_drawer)
+        side_host_lay.addStretch(1)
+
+        side_lay.addWidget(sidebar_scroll, stretch=1)
 
         scan_row = QHBoxLayout()
         scan_row.setSpacing(8)

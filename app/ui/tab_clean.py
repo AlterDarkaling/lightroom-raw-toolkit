@@ -99,7 +99,7 @@ class CleanTab(WorkflowTab):
         self.date_clean_cutoff = QDateEdit(self._block_date)
         self.date_clean_cutoff.setCalendarPopup(True)
         self.date_clean_cutoff.setDisplayFormat("yyyy-MM-dd")
-        self.date_clean_cutoff.setFixedWidth(136)
+        self.date_clean_cutoff.setFixedWidth(124)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
         if cal := self.date_clean_cutoff.calendarWidget():
             cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
@@ -114,6 +114,7 @@ class CleanTab(WorkflowTab):
         for col, days in enumerate((30, 90, 180, 365)):
             btn = QPushButton(self._block_date)
             btn.setObjectName("ChipBtn")
+            btn.setMinimumWidth(0)
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, d=days: self._apply_date_preset(d))
@@ -133,7 +134,7 @@ class CleanTab(WorkflowTab):
         self.spin_clean_days = QSpinBox(self._block_recent)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        self.spin_clean_days.setFixedWidth(98)
+        self.spin_clean_days.setFixedWidth(88)
         rec_row.addWidget(self.rad_clean_recent, stretch=1)
         rec_row.addWidget(self.spin_clean_days)
         b2_lay.addLayout(rec_row)
@@ -145,6 +146,7 @@ class CleanTab(WorkflowTab):
         for col, days in enumerate((7, 30, 90, 180)):
             btn = QPushButton(self._block_recent)
             btn.setObjectName("ChipBtn")
+            btn.setMinimumWidth(0)
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _c=False, d=days: self._apply_recent_preset(d))

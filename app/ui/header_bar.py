@@ -59,7 +59,8 @@ class HeaderBar(QFrame):
 
         self.lbl_app_icon = QLabel(self)
         self.lbl_app_icon.setFixedSize(24, 24)
-        pm = icons.load_app_icon().pixmap(24, 24)
+        self.lbl_app_icon.setScaledContents(True)
+        pm = icons.load_app_icon().pixmap(48, 48)
         if not pm.isNull():
             self.lbl_app_icon.setPixmap(pm)
 

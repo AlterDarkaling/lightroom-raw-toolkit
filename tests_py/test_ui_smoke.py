@@ -223,7 +223,7 @@ class TestUiSmoke(unittest.TestCase):
                 win.tab_widget.setCurrentIndex(0)
                 self.assertEqual(win.item_table.rowCount(), 1)
                 self.assertEqual(win.item_table.item(0, 0).text(), "CLEAN_ONLY.ARW")
-                self.assertIn("CLEAN_ONLY.ARW", win.thumb_list.item(0).text())
+                self.assertIn("CLEAN_ONLY.ARW", win.thumb_list.entry(0).display_name)
 
                 # Per-tab stale isolation: modifying Sync option marks only Tab 1 stale
                 win.tab_widget.setCurrentIndex(1)

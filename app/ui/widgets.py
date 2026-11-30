@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -241,6 +242,32 @@ class SegmentedTabHost(QWidget):
 
     def tabText(self, idx: int) -> str:
         return self._buttons[idx].text() if 0 <= idx < len(self._buttons) else ""
+
+
+class ScrollableSidebarArea(QScrollArea):
+    """Transparent vertical scroll container protecting compact laptop displays from sidebar clipping."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("SidebarScroll")
+        self.setWidgetResizable(True)
+        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.viewport().setAutoFillBackground(False)
+        self.host = QWidget(self)
+        self.host.setObjectName("SidebarScrollHost")
+        self.host.setAutoFillBackground(False)
+        self.content_layout = QVBoxLayout(self.host)
+        self.content_layout.setContentsMargins(0, 0, 2, 0)
+        self.content_layout.setSpacing(10)
+        self.setWidget(self.host)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        vw = self.viewport().width()
+        if vw > 40:
+            self.host.setMaximumWidth(vw)
 
 
 _, MINIMAL_STYLESHEET = build_theme("daylight", system_polarity="light")

@@ -4,8 +4,34 @@ import sys
 from dataclasses import dataclass
 from string import Template
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPen, QPixmap
+
+
+def compute_initial_window_size(avail: QRect | None, platform_name: str) -> tuple[int, int]:
+    """Compute screen-safe initial window dimensions across DPI scales and displays."""
+    if platform_name == "offscreen" or avail is None or avail.width() <= 0 or avail.height() <= 0:
+        return (1180, 760)
+    if avail.width() >= 1260 and avail.height() >= 820:
+        w = min(1320, max(1180, int(avail.width() * 0.78)))
+        h = min(840, max(760, int(avail.height() * 0.84)))
+        return (w, h)
+    w = min(1180, max(760, int(avail.width() * 0.94)))
+    h = min(760, max(540, int(avail.height() * 0.90)))
+    return (w, h)
+
+
+def apply_responsive_window_geometry(window, gui_app) -> None:
+    """Apply cross-screen initial size and safe minimum bounds on any display/DPI."""
+    screen = gui_app.primaryScreen() if isinstance(gui_app, QGuiApplication) else None
+    avail = screen.availableGeometry() if screen is not None else None
+    plat = gui_app.platformName() if isinstance(gui_app, QGuiApplication) else ""
+    init_w, init_h = compute_initial_window_size(avail, plat)
+    window.resize(init_w, init_h)
+    if avail is not None and avail.width() > 0 and avail.height() > 0 and plat != "offscreen":
+        window.setMinimumSize(min(840, max(680, avail.width() - 60)), min(560, max(480, avail.height() - 60)))
+    else:
+        window.setMinimumSize(840, 560)
 
 from app.ui import icons
 
@@ -459,7 +485,8 @@ QLabel#StatBig {
     font-size: 13.5px;
     font-weight: 700;
 }
-QScrollArea#FolderScroll, QScrollArea#FolderScroll QWidget, QWidget#FolderStripHost {
+QScrollArea#FolderScroll, QScrollArea#FolderScroll QWidget, QWidget#FolderStripHost,
+QScrollArea#SidebarScroll, QScrollArea#SidebarScroll QWidget, QWidget#SidebarScrollHost {
     background-color: transparent;
     border: none;
 }
@@ -816,7 +843,7 @@ QPushButton#ChipBtn {
     color: $text_muted;
     border: 1px solid $hairline;
     border-radius: 11px;
-    padding: 3px 10px;
+    padding: 3px 6px;
     font-size: 11px;
     font-weight: 500;
 }
@@ -974,10 +1001,11 @@ QListWidget {
     padding: 4px;
     outline: none;
 }
-QListWidget#ThumbGrid {
+QListView#ThumbGrid, QListWidget#ThumbGrid {
     background-color: $bg_canvas;
     border: none;
     padding: 2px;
+    outline: none;
 }
 QLabel#SummaryCard {
     background-color: $bg_sidebar;

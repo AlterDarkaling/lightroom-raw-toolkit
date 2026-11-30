@@ -8,17 +8,18 @@ from pathlib import Path
 from unittest import mock
 
 from PIL import Image
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QRect, Qt
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
 
 from app import main as app_main
 from app.core import i18n
 from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
-from app.ui import icons
+from app.ui import icons, theme
 from app.ui.advanced_drawer import AdvancedDrawer
 from app.ui.header_bar import HeaderBar
 from app.ui.main_window import MainWindow
-from app.ui.preview_panel import PreviewPanel, _ROLE_CHECKED
+from app.ui.preview_panel import JustifiedGalleryView, PreviewPanel, _ThumbEntry, pack_justified_rows
 from app.ui.tab_clean import CleanTab
 from app.ui.tab_rollback import RollbackTab
 from app.ui.tab_sync import SyncTab
@@ -140,10 +141,9 @@ class TestIconsAndUiModules(unittest.TestCase):
                 # Idle state: 0 folder rows -> folder_table auto-hides (zero giant blank void)
                 self.assertTrue(win.preview_panel.folder_table.isHidden())
 
-                # Tight 3:2 thumbnail contact-sheet sizing
-                gs = win.preview_panel.thumb_list.gridSize()
-                self.assertLessEqual(gs.width(), 186)
-                self.assertLessEqual(gs.height(), 160)
+                # Justified Gallery View: adaptive target row height instead of rigid uniform grid boxes
+                self.assertIsInstance(win.preview_panel.thumb_list, JustifiedGalleryView)
+                self.assertEqual(win.preview_panel.thumb_list.target_row_height(), 156)
 
                 # Quick date preset chip sets date_clean_cutoff cleanly
                 win.clean_tab.rad_clean_recent.setChecked(True)
@@ -175,35 +175,83 @@ class TestIconsAndUiModules(unittest.TestCase):
                 self.assertFalse(win.preview_panel.folder_table.isHidden())
                 self.assertLessEqual(win.preview_panel.folder_table.maximumHeight(), 110)
 
-                # Zoom slider dynamically scales thumbnail grid size
+                # Zoom slider dynamically scales target row height
                 win.preview_panel.zoom_slider.setValue(210)
-                self.assertGreaterEqual(win.preview_panel.thumb_list.gridSize().width(), 210)
+                self.assertEqual(win.preview_panel.thumb_list.target_row_height(), 210)
 
-                # Thumbnail items have NO native checkbox flag; single click toggles & double click restores+inspects
-                li = win.preview_panel.thumb_list.item(0)
-                self.assertIsNotNone(li)
-                self.assertFalse(bool(li.flags() & Qt.ItemFlag.ItemIsUserCheckable))
-                self.assertTrue(bool(li.data(_ROLE_CHECKED)))
+                # Thumbnail items use frameless justified tiles; single click toggles & double click restores+inspects
+                ent = win.preview_panel.thumb_list.entry(0)
+                self.assertIsNotNone(ent)
+                self.assertTrue(ent.checked)
 
-                win.preview_panel.thumb_list.itemClicked.emit(li)
+                win.preview_panel.thumb_list.click_entry(0)
                 self.assertEqual(plan.checked_target_count, 0)
-                self.assertFalse(bool(li.data(_ROLE_CHECKED)))
+                self.assertFalse(ent.checked)
 
                 inspected: list[str] = []
                 win.preview_panel.inspectRequested.connect(inspected.append)
                 # Simulate click-1 then click-2 (double click) -> leaves item unchecked (pre-double-click)
                 with mock.patch.object(win.preview_panel, "open_lightbox") as mock_lb:
-                    win.preview_panel.thumb_list.itemClicked.emit(li)
+                    win.preview_panel.thumb_list.click_entry(0)
                     self.assertEqual(plan.checked_target_count, 1)
-                    win.preview_panel.thumb_list.itemDoubleClicked.emit(li)
+                    win.preview_panel.thumb_list.double_click_entry(0)
                     self.assertEqual(plan.checked_target_count, 0)
-                    self.assertFalse(bool(li.data(_ROLE_CHECKED)))
+                    self.assertFalse(ent.checked)
                     self.assertEqual(len(inspected), 1)
                     self.assertEqual(mock_lb.call_count, 1)
 
                 self.assertTrue(callable(getattr(app_main, "_set_windows_app_id", None)))
             finally:
                 win.close()
+
+    def test_justified_row_packing_cross_screen_and_portrait_aspect_preservation(self) -> None:
+        # Cross-screen initial window sizing adapts from compact laptops to wide monitors
+        self.assertEqual(theme.compute_initial_window_size(QRect(0, 0, 800, 800), "offscreen"), (1180, 760))
+        compact_w, compact_h = theme.compute_initial_window_size(QRect(0, 0, 1097, 617), "windows")
+        self.assertLessEqual(compact_w, 1097)
+        self.assertLessEqual(compact_h, 617)
+        wide_w, wide_h = theme.compute_initial_window_size(QRect(0, 0, 2560, 1400), "windows")
+        self.assertGreaterEqual(wide_w, 1180)
+        self.assertGreaterEqual(wide_h, 760)
+
+        # Mix landscape 3:2 (1.5) and portrait 2:3 (0.67) photos across narrow & wide canvases
+        mixed = [
+            _ThumbEntry(i, f"k{i}", f"DSC{i:04d}.ARW", "31.5 MB", "", Path(f"k{i}"), (), True, True, aspect=(1.5 if i % 3 else 0.67))
+            for i in range(14)
+        ]
+        for avail_w in (540, 860, 1380):
+            rows = pack_justified_rows(mixed, avail_w, target_h=160, gap_x=10, left_pad=6)
+            self.assertGreaterEqual(len(rows), 2)
+            usable_w = max(220, avail_w - 12)
+            # Every full row flushes exactly to right edge (6 + usable_w) with zero portrait clipping
+            for r in rows[:-1]:
+                last_tile = r.tiles[-1]
+                self.assertEqual(last_tile.img_rect.right() + 1, 6 + usable_w)
+                for tile in r.tiles:
+                    ent = mixed[tile.entry_index]
+                    actual_ratio = tile.img_rect.width() / max(1, tile.img_rect.height())
+                    self.assertAlmostEqual(actual_ratio, ent.aspect, delta=0.12)
+
+        # Render full justified row onto HiDPI-scaled QImage buffer without error
+        pm = QPixmap(300, 200)
+        pm.fill(Qt.GlobalColor.darkBlue)
+        mixed[0].pixmap = pm
+        buf = QImage(900, 260, QImage.Format.Format_ARGB32_Premultiplied)
+        buf.setDevicePixelRatio(1.5)
+        painter = QPainter(buf)
+        try:
+            view = JustifiedGalleryView()
+            view.resize(600, 260)
+            view.set_entries(mixed[:4])
+            idx = view._model.index(0, 0)
+            opt = view.viewOptions() if hasattr(view, "viewOptions") else None
+            from PySide6.QtWidgets import QStyleOptionViewItem
+            if opt is None:
+                opt = QStyleOptionViewItem()
+            opt.rect = QRect(0, 0, 600, view._model.row_at(0).row_height)
+            view._delegate.paint(painter, opt, idx)
+        finally:
+            painter.end()
 
     def test_clean_and_sync_scan_and_execute_wiring_contracts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
