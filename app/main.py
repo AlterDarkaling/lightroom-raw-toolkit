@@ -39,12 +39,12 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
     _set_windows_app_id()
-    if hasattr(QGuiApplication, "setHighDpiScaleFactorRoundingPolicy"):
-        QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
-            Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
-        )
     app = QApplication.instance()
-    if not isinstance(app, QApplication):
+    if app is None:
+        if hasattr(QGuiApplication, "setHighDpiScaleFactorRoundingPolicy"):
+            QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
+                Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+            )
         app = QApplication(sys.argv[:1])
     app.setWindowIcon(load_app_icon())
 

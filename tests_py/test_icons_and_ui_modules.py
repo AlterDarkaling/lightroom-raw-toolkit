@@ -255,7 +255,7 @@ class TestIconsAndUiModules(unittest.TestCase):
 
     def test_clean_and_sync_scan_and_execute_wiring_contracts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             day_dir = root / "2020-01-01"
             day_dir.mkdir()
             raw_p = day_dir / "IMG_001.ARW"
