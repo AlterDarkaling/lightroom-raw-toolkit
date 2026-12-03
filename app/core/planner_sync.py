@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.core import exif_bridge, logger, platform_paths, ratings_db
 from app.core.models import SyncFolderStat, SyncItem, SyncPlan
-from app.core.planner_clean import try_parse_date_prefix
+from app.core.planner_clean import STAGING_DIR_NAME, try_parse_date_prefix
 
 
 def _norm_key(folder: Path, base_lower: str) -> tuple[str, str]:
@@ -83,12 +83,13 @@ def scan_sync_plan(
     rating_source: str = "auto",
     explicit_catalog: Path | None = None,
     no_catalog: bool = False,
+    pair_sibling_dirs: bool = False,
     pixcake_db_root: str | None = None,
     pixpretty_db_root: str | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_flag: Callable[[], bool] | None = None,
 ) -> SyncPlan:
-    """Scan JPG files under jpg_root read-only and build a mutable SyncPlan."""
+    """Scan JPG/HEIF files under jpg_root read-only and build a mutable SyncPlan."""
     root = Path(jpg_root).resolve()
     scan_root = root
     scope_desc = "all folders"
@@ -111,13 +112,15 @@ def scan_sync_plan(
         scope_desc = f"{scope_desc}, {rec_desc}" if subfolder else rec_desc
 
     all_jpgs: list[Path] = []
-    for cur_dir_str, _, file_names in os.walk(scan_root):
+    comp_target_exts = set(platform_paths.COMPANION_IMAGE_EXTENSIONS)
+    for cur_dir_str, dir_names, file_names in os.walk(scan_root):
+        dir_names[:] = [d for d in dir_names if d != STAGING_DIR_NAME]
         if cancel_flag and cancel_flag():
             break
         cur_dir = Path(cur_dir_str)
         for fn in sorted(file_names):
             p = cur_dir / fn
-            if p.suffix.lower() not in (".jpg", ".jpeg"):
+            if p.suffix.lower() not in comp_target_exts:
                 continue
             if cutoff is not None:
                 dt = try_parse_date_prefix(cur_dir.name)
@@ -142,7 +145,7 @@ def scan_sync_plan(
     db_ratings: dict[tuple[str, str], int] = {}
     db_labels: list[str] = []
     lock_warnings: list[str] = []
-    ext_filter = {"jpg", "jpeg"} | {e.lstrip(".") for e in platform_paths.DEFAULT_RAW_EXTENSIONS}
+    ext_filter = {"jpg", "jpeg", "hif", "heic"} | {e.lstrip(".") for e in platform_paths.DEFAULT_RAW_EXTENSIONS}
 
     if not no_catalog and rating_source != "files" and all_jpgs:
         db_res = ratings_db.read_all_software_ratings(
@@ -165,45 +168,59 @@ def scan_sync_plan(
 
         for jpg in all_jpgs:
             key = _norm_key(jpg.parent, jpg.stem.lower())
+            base_l = jpg.stem.lower()
             if db_ratings.get(key, 0) >= 1:
                 continue
-            if jpg.parent not in dir_files_cache:
-                try:
-                    dir_files_cache[jpg.parent] = {
-                        p.name.lower(): p for p in jpg.parent.iterdir() if p.is_file()
-                    }
-                except OSError:
-                    dir_files_cache[jpg.parent] = {}
-            dmap = dir_files_cache[jpg.parent]
-            base_l = jpg.stem.lower()
+            sib_raw_dirs = platform_paths.find_sibling_dirs(jpg.parent, "raw") if pair_sibling_dirs else []
+            if sib_raw_dirs:
+                sib_best = max((db_ratings.get(_norm_key(sd, base_l), 0) for sd in sib_raw_dirs), default=0)
+                if sib_best >= 1:
+                    db_ratings[key] = exif_bridge.merge_rating(db_ratings.get(key), sib_best)
+                    continue
 
-            for ce in comp_exts:
-                ck = base_l + ce
-                if ck in dmap:
-                    cp = dmap[ck]
-                    if cp not in seen_comp:
-                        seen_comp.add(cp)
-                        comp_scan.append(cp)
-                    rx = ck + ".xmp"
-                    if rx in dmap and dmap[rx] not in seen_comp:
-                        seen_comp.add(dmap[rx])
-                        comp_scan.append(dmap[rx])
+            scan_dirs = [jpg.parent, *sib_raw_dirs]
+            for sdir in scan_dirs:
+                if sdir not in dir_files_cache:
+                    try:
+                        dir_files_cache[sdir] = {
+                            p.name.lower(): p for p in sdir.iterdir() if p.is_file()
+                        }
+                    except OSError:
+                        dir_files_cache[sdir] = {}
+                dmap = dir_files_cache[sdir]
 
-            bx = base_l + ".xmp"
-            if bx in dmap:
-                xp = dmap[bx]
-                allow_xmp = True
-                if sidecar_only:
-                    if exif_bridge.sidecar_belongs_to_jpg(xp, jpg, dmap) is True:
-                        allow_xmp = False
-                if allow_xmp and xp not in seen_comp:
-                    seen_comp.add(xp)
-                    comp_scan.append(xp)
+                for ce in comp_exts:
+                    ck = base_l + ce
+                    if ck in dmap:
+                        cp = dmap[ck]
+                        if cp not in seen_comp:
+                            seen_comp.add(cp)
+                            comp_scan.append(cp)
+                        rx = ck + ".xmp"
+                        if rx in dmap and dmap[rx] not in seen_comp:
+                            seen_comp.add(dmap[rx])
+                            comp_scan.append(dmap[rx])
+
+                bx = base_l + ".xmp"
+                if bx in dmap:
+                    xp = dmap[bx]
+                    allow_xmp = True
+                    if sidecar_only and sdir == jpg.parent:
+                        if exif_bridge.sidecar_belongs_to_companion(xp, jpg, dmap) is True:
+                            allow_xmp = False
+                    if allow_xmp and xp not in seen_comp:
+                        seen_comp.add(xp)
+                        comp_scan.append(xp)
 
         if comp_scan:
             comp_map = exif_bridge.get_file_rating_map(
                 comp_scan, exiftool_path=exiftool_path, progress_cb=progress_cb, cancel_flag=cancel_flag
             )
+            sib_parent_targets: dict[Path, list[Path]] = {}
+            if pair_sibling_dirs:
+                for jpg in all_jpgs:
+                    for sd in platform_paths.find_sibling_dirs(jpg.parent, "raw"):
+                        sib_parent_targets.setdefault(sd, []).append(jpg.parent)
             for fp, r in comp_map.items():
                 if r < 1:
                     continue
@@ -212,8 +229,12 @@ def scan_sync_plan(
                     stem_ext = os.path.splitext(stem)[1].lower()
                     if stem_ext in comp_exts:
                         stem = os.path.splitext(stem)[0]
-                ckey = _norm_key(fp.parent, stem.lower())
+                b_low = stem.lower()
+                ckey = _norm_key(fp.parent, b_low)
                 db_ratings[ckey] = exif_bridge.merge_rating(db_ratings.get(ckey), r)
+                for target_img_dir in sib_parent_targets.get(fp.parent, ()):
+                    tkey = _norm_key(target_img_dir, b_low)
+                    db_ratings[tkey] = exif_bridge.merge_rating(db_ratings.get(tkey), r)
 
     # Match JPGs against resolved ratings and collect inspection targets
     dir_files_cache2: dict[Path, dict[str, Path]] = {}
@@ -253,7 +274,7 @@ def scan_sync_plan(
             xmp_path = jpg.with_suffix(".xmp")
             exists_xmp = xmp_path.is_file()
             if exists_xmp:
-                belongs = exif_bridge.sidecar_belongs_to_jpg(xmp_path, jpg, dmap)
+                belongs = exif_bridge.sidecar_belongs_to_companion(xmp_path, jpg, dmap)
                 if belongs is None:
                     safety_unreadable += 1
                     folder_stats[fkey].unreadable_skip_count += 1

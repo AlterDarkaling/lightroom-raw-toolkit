@@ -221,6 +221,102 @@ class TestPlannerClean(unittest.TestCase):
             self.assertTrue(plan.groups[0].has_no_xmp_zero_rated)
             self.assertEqual(plan.no_xmp_zero_group_count, 1)
 
+    def test_orphan_raw_distinguished_from_pure_raw_folder(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            mixed = root / "2026-02-01"
+            pure = root / "2026-02-02"
+            mixed.mkdir()
+            pure.mkdir()
+            # Mixed folder: A has companion JPG, B lost its JPG (orphan)
+            _make_jpg(mixed / "A.ARW")
+            _make_jpg(mixed / "A.JPG")
+            _make_jpg(mixed / "B.ARW")
+            # Pure RAW folder: C has no JPGs at all in folder
+            _make_jpg(pure / "C.ARW")
+
+            p_default = planner_clean.scan_cleanup_plan(
+                root_path=root, exiftool_path=self.et, before_date=date(2026, 3, 1), no_catalog=True
+            )
+            self.assertEqual({it.raw_path.name for it in p_default.items}, {"A.ARW"})
+            self.assertEqual(p_default.kept_orphan_raw, 1)
+            self.assertEqual(p_default.kept_raw_only, 2)
+
+            p_orphan = planner_clean.scan_cleanup_plan(
+                root_path=root,
+                exiftool_path=self.et,
+                before_date=date(2026, 3, 1),
+                include_orphan_raw=True,
+                no_catalog=True,
+            )
+            self.assertEqual({it.raw_path.name for it in p_orphan.items}, {"A.ARW", "B.ARW"})
+            self.assertEqual(p_orphan.checked_orphan_count, 1)
+            self.assertEqual(p_orphan.kept_raw_only, 1)
+
+            p_all = planner_clean.scan_cleanup_plan(
+                root_path=root,
+                exiftool_path=self.et,
+                before_date=date(2026, 3, 1),
+                delete_raw_only=True,
+                no_catalog=True,
+            )
+            self.assertEqual({it.raw_path.name for it in p_all.items}, {"A.ARW", "B.ARW", "C.ARW"})
+
+    def test_staging_quarantine_and_sibling_dir_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            photos = root / "Photos"
+            day = photos / "2026-03-01"
+            raw_dir = day / "RAW"
+            jpg_dir = day / "JPG"
+            raw_dir.mkdir(parents=True)
+            jpg_dir.mkdir(parents=True)
+            proj.mkdir()
+
+            _make_jpg(raw_dir / "S01.ARW")
+            _make_jpg(jpg_dir / "S01.JPG")
+            _make_jpg(raw_dir / "S02.ARW")
+            _make_jpg(jpg_dir / "S02.JPG", self.et, rating=3)
+
+            # Without sibling pairing, both are protected as RAW-only
+            p_no_sib = planner_clean.scan_cleanup_plan(
+                root_path=photos, exiftool_path=self.et, before_date=date(2026, 4, 1), no_catalog=True
+            )
+            self.assertEqual(len(p_no_sib.items), 0)
+
+            # With sibling pairing, S01 is targeted while rated S02 is protected
+            p_sib = planner_clean.scan_cleanup_plan(
+                root_path=photos,
+                exiftool_path=self.et,
+                before_date=date(2026, 4, 1),
+                pair_sibling_dirs=True,
+                cleanup_mode="staging",
+                no_catalog=True,
+            )
+            self.assertEqual([it.raw_path.name for it in p_sib.items], ["S01.ARW"])
+            self.assertEqual(p_sib.kept_rated, 1)
+
+            ok_cnt, fails, _ = planner_clean.execute_cleanup_plan(p_sib, project_root=proj)
+            self.assertEqual((ok_cnt, fails), (1, []))
+            self.assertFalse((raw_dir / "S01.ARW").exists())
+            staging_root = photos / planner_clean.STAGING_DIR_NAME
+            self.assertTrue(staging_root.is_dir())
+            self.assertEqual(len(list(staging_root.rglob("S01.ARW"))), 1)
+            self.assertEqual(len(list(staging_root.rglob("staging_manifest.json"))), 1)
+
+            # Subsequent scan skips _ToDelete_Staging
+            p_rescan = planner_clean.scan_cleanup_plan(
+                root_path=photos,
+                exiftool_path=self.et,
+                before_date=date(2026, 4, 1),
+                use_file_date=True,
+                delete_raw_only=True,
+                pair_sibling_dirs=True,
+                no_catalog=True,
+            )
+            self.assertEqual(p_rescan.items, [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -7,8 +7,7 @@ from typing import Callable
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QCalendarWidget,
-    QDateEdit,
+    QComboBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -20,10 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core import logger, planner_clean
+from app.core import logger, planner_clean, platform_paths
 from app.core.models import CleanupPlan
 from app.ui.theme import ThemeSpec
-from app.ui.widgets import SwitchRow
+from app.ui.widgets import InfoTipBadge, ModernDatePicker, SwitchRow
 from app.ui.workflows import (
     ExecContext,
     ExecuteRequest,
@@ -96,13 +95,8 @@ class CleanTab(WorkflowTab):
 
         date_row = QHBoxLayout()
         date_row.setSpacing(6)
-        self.date_clean_cutoff = QDateEdit(self._block_date)
-        self.date_clean_cutoff.setCalendarPopup(True)
-        self.date_clean_cutoff.setDisplayFormat("yyyy-MM-dd")
-        self.date_clean_cutoff.setFixedWidth(124)
+        self.date_clean_cutoff = ModernDatePicker(self._block_date)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
-        if cal := self.date_clean_cutoff.calendarWidget():
-            cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         date_row.addWidget(self.rad_clean_date, stretch=1)
         date_row.addWidget(self.date_clean_cutoff)
         b1_lay.addLayout(date_row)
@@ -134,7 +128,7 @@ class CleanTab(WorkflowTab):
         self.spin_clean_days = QSpinBox(self._block_recent)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        self.spin_clean_days.setFixedWidth(88)
+        self.spin_clean_days.setMinimumWidth(max(96, self.spin_clean_days.fontMetrics().horizontalAdvance("3650 天") + 38))
         rec_row.addWidget(self.rad_clean_recent, stretch=1)
         rec_row.addWidget(self.spin_clean_days)
         b2_lay.addLayout(rec_row)
@@ -171,11 +165,38 @@ class CleanTab(WorkflowTab):
         safe_lay.addWidget(self.lbl_safety_title)
 
         self._sw_use_file_date = SwitchRow(sec_safety)
+        self._sw_color_labels = SwitchRow(sec_safety)
+        self._sw_include_orphan = SwitchRow(sec_safety)
         self._sw_raw_only = SwitchRow(sec_safety)
         self.chk_clean_use_file_date = self._sw_use_file_date.switch
+        self.chk_clean_color_labels = self._sw_color_labels.switch
+        self.chk_clean_color_labels.setChecked(True)
+        self.chk_clean_include_orphan = self._sw_include_orphan.switch
         self.chk_clean_raw_only = self._sw_raw_only.switch
         safe_lay.addWidget(self._sw_use_file_date)
+        safe_lay.addWidget(self._sw_color_labels)
+        safe_lay.addWidget(self._sw_include_orphan)
         safe_lay.addWidget(self._sw_raw_only)
+
+        dest_row = QVBoxLayout()
+        dest_row.setContentsMargins(4, 4, 4, 0)
+        dest_row.setSpacing(4)
+        dest_hdr = QHBoxLayout()
+        dest_hdr.setContentsMargins(0, 0, 0, 0)
+        dest_hdr.setSpacing(5)
+        self.lbl_clean_dest = QLabel(sec_safety)
+        self.lbl_clean_dest.setObjectName("MutedLabel")
+        self.info_clean_dest = InfoTipBadge(sec_safety)
+        dest_hdr.addWidget(self.lbl_clean_dest)
+        dest_hdr.addWidget(self.info_clean_dest)
+        dest_hdr.addStretch(1)
+        self.cmb_clean_dest = QComboBox(sec_safety)
+        self.cmb_clean_dest.addItem("", "trash")
+        self.cmb_clean_dest.addItem("", "staging")
+        dest_row.addLayout(dest_hdr)
+        dest_row.addWidget(self.cmb_clean_dest)
+        safe_lay.addLayout(dest_row)
+
         lay.addWidget(sec_safety)
         lay.addStretch(1)
 
@@ -189,14 +210,20 @@ class CleanTab(WorkflowTab):
             self.rad_clean_date.toggled,
             self.rad_clean_recent.toggled,
             self.chk_clean_use_file_date.toggled,
+            self.chk_clean_color_labels.toggled,
+            self.chk_clean_include_orphan.toggled,
             self.chk_clean_raw_only.toggled,
+            self.cmb_clean_dest.currentIndexChanged,
             self.date_clean_cutoff.dateChanged,
             self.spin_clean_days.valueChanged,
         ):
             sig.connect(lambda *_a: self.optionsChanged.emit())
 
     def apply_theme(self, spec: ThemeSpec) -> None:
+        self.date_clean_cutoff.apply_theme(spec)
         self._sw_use_file_date.apply_theme(spec)
+        self._sw_color_labels.apply_theme(spec)
+        self._sw_include_orphan.apply_theme(spec)
         self._sw_raw_only.apply_theme(spec)
 
     def _apply_date_preset(self, days: int) -> None:
@@ -240,10 +267,23 @@ class CleanTab(WorkflowTab):
         self.rad_clean_date.setText(tr("CleanModeBeforeDate"))
         self.rad_clean_recent.setText(tr("CleanModeRecentDays"))
         self.spin_clean_days.setSuffix(tr("DaysUnit"))
+        self.date_clean_cutoff.retranslate(tr("CalendarToday") == "今天", tr("CalendarToday"))
         self._sw_use_file_date.lbl_title.setText(tr("CleanUseFileDate"))
         self._sw_use_file_date.lbl_sub.setText(tr("CleanUseFileDateSub"))
+        self._sw_use_file_date.set_info_tip(tr("InfoTipUseFileDate"))
+        self._sw_color_labels.lbl_title.setText(tr("CleanProtectColorLabels"))
+        self._sw_color_labels.lbl_sub.setText(tr("CleanProtectColorLabelsSub"))
+        self._sw_color_labels.set_info_tip(tr("InfoTipColorLabels"))
+        self._sw_include_orphan.lbl_title.setText(tr("CleanIncludeOrphan"))
+        self._sw_include_orphan.lbl_sub.setText(tr("CleanIncludeOrphanSub"))
+        self._sw_include_orphan.set_info_tip(tr("InfoTipIncludeOrphan"))
         self._sw_raw_only.lbl_title.setText(tr("CleanDeleteRawOnly"))
         self._sw_raw_only.lbl_sub.setText(tr("CleanDeleteRawOnlySub"))
+        self._sw_raw_only.set_info_tip(tr("InfoTipDeleteRawOnly"))
+        self.lbl_clean_dest.setText(tr("CleanDestLabel"))
+        self.info_clean_dest.set_info_text(tr("InfoTipCleanDest"))
+        self.cmb_clean_dest.setItemText(0, tr("CleanDestTrash"))
+        self.cmb_clean_dest.setItemText(1, tr("CleanDestStaging"))
         preset_keys = {30: "DatePreset30", 90: "DatePreset90", 180: "DatePreset180", 365: "DatePreset365"}
         for days, btn in self.date_preset_buttons.items():
             btn.setText(tr(preset_keys[days]))
@@ -257,7 +297,11 @@ class CleanTab(WorkflowTab):
         before_dt = date(qd.year(), qd.month(), qd.day()) if self.rad_clean_date.isChecked() else None
         keep_days = self.spin_clean_days.value() if self.rad_clean_recent.isChecked() else None
         use_fd = self.chk_clean_use_file_date.isChecked()
+        prot_lbl = self.chk_clean_color_labels.isChecked()
+        inc_orphan = self.chk_clean_include_orphan.isChecked()
         del_ro = self.chk_clean_raw_only.isChecked()
+        dest_mode = str(self.cmb_clean_dest.currentData() or "trash")
+        pair_sib = ctx.pair_sibling_dirs
         et = ctx.exiftool_path
 
         def _job(prog, cancel):
@@ -268,6 +312,10 @@ class CleanTab(WorkflowTab):
                 keep_recent_days=keep_days,
                 use_file_date=use_fd,
                 delete_raw_only=del_ro,
+                include_orphan_raw=inc_orphan,
+                protect_color_labels=prot_lbl,
+                pair_sibling_dirs=pair_sib,
+                cleanup_mode=dest_mode,
                 raw_extensions=ctx.extra_raw_extensions,
                 explicit_catalog=ctx.explicit_catalog,
                 no_catalog=ctx.no_catalog,
@@ -346,7 +394,11 @@ class CleanTab(WorkflowTab):
         no_xmp_cnt = sum(1 for g in plan.groups if g.checked_target_count > 0 and g.xmp_count == 0 and g.kept_rated == 0)
         if no_xmp_cnt:
             warnings.append(tr("WarnNoXmpFolders", no_xmp_cnt))
-        if plan.checked_target_bytes >= 20 * 1024 ** 3:
+        if plan.kept_orphan_raw > 0 and not plan.include_orphan_raw and not plan.delete_raw_only:
+            warnings.append(tr("WarnOrphanHint", plan.kept_orphan_raw))
+        if plan.cleanup_mode == "trash" and platform_paths.is_network_or_unc_path(plan.root_path):
+            warnings.append(tr("WarnNetworkTrash"))
+        if plan.cleanup_mode == "trash" and plan.checked_target_bytes >= 20 * 1024 ** 3:
             warnings.append(tr("WarnLargeTrash", logger.format_size(plan.checked_target_bytes)))
 
         groups = [
@@ -375,16 +427,22 @@ class CleanTab(WorkflowTab):
                 checkable=True,
                 size_text=logger.format_size(it.size_bytes),
                 rating_text="0*",
-                status_text="RAW-only" if it.is_raw_only else ("+xmp" if it.delete_sidecars else ""),
+                status_text=tr("BadgeOrphan") if it.is_orphan_raw else ("RAW-only" if it.is_raw_only else ("+xmp" if it.delete_sidecars else "")),
                 tooltip=str(it.raw_path),
+                group_key=it.group_key,
+                size_bytes=it.size_bytes,
+                badge_text=tr("BadgeOrphan") if it.is_orphan_raw else "",
+                badge_kind="warn" if it.is_orphan_raw else "",
+                is_orphan=it.is_orphan_raw,
             )
             for it in plan.items
         ]
+        btn_key = "BtnExecCleanStaging" if plan.cleanup_mode == "staging" else "BtnExecClean"
         return PreviewSnapshot(
             groups=groups,
             items=items,
             summary_text=summary,
-            exec_button_text=tr("BtnExecClean", plan.checked_target_count, logger.format_size(plan.checked_target_bytes)),
+            exec_button_text=tr(btn_key, plan.checked_target_count, logger.format_size(plan.checked_target_bytes)),
             exec_count=plan.checked_target_count,
             warnings=warnings,
         )
@@ -396,10 +454,14 @@ class CleanTab(WorkflowTab):
         targets = [it for it in plan.items if it.checked]
         xmp_c = sum(len(it.delete_sidecars) for it in targets)
         acr_c = sum(1 for it in targets if it.acr_path is not None)
-        body = tr("ConfirmCleanBody", len(targets), logger.format_size(plan.checked_target_bytes), xmp_c, acr_c)
+        is_staging = plan.cleanup_mode == "staging"
+        confirm_key = "ConfirmCleanStagingBody" if is_staging else "ConfirmCleanBody"
+        status_key = "StatusCleanStagingDone" if is_staging else "StatusCleanDone"
+        body = tr(confirm_key, len(targets), logger.format_size(plan.checked_target_bytes), xmp_c, acr_c)
+
         def _done_status(res, t: Callable[..., str]) -> str:
             ok_raws, fails, log_p = res
-            return t("StatusCleanDone", ok_raws, len(fails), str(log_p or ""))
+            return t(status_key, ok_raws, len(fails), str(log_p or ""))
 
         return ExecuteRequest(
             confirm_body=body,

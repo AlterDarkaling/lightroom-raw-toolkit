@@ -4,9 +4,9 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QGuiApplication
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QMainWindow,
+    QFrame, QHBoxLayout, QLabel, QMainWindow,
     QMessageBox, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -19,7 +19,7 @@ from app.ui.preview_panel import PreviewPanel
 from app.ui.tab_clean import CleanTab
 from app.ui.tab_rollback import RollbackTab
 from app.ui.tab_sync import SyncTab
-from app.ui.widgets import ScrollableSidebarArea, SegmentedTabHost
+from app.ui.widgets import LogsDialog, ScrollableSidebarArea, SegmentedTabHost
 from app.ui.workflows import ExecContext, ScanContext, WorkflowTab
 from app.workers import TaskWorker
 
@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self.header_bar.installExifRequested.connect(self._install_exiftool)
         self.header_bar.themeChanged.connect(self._on_theme_changed)
         self.header_bar.languageToggleRequested.connect(self.toggle_language)
+        self.header_bar.logsRequested.connect(lambda: LogsDialog(self.project_root, self._tr, parent=self).exec())
         root_lay.addWidget(self.header_bar)
 
         body = QWidget(self)
@@ -182,12 +183,7 @@ class MainWindow(QMainWindow):
 
         dock = QFrame(canvas)
         dock.setObjectName("FloatingDock")
-        shadow = QGraphicsDropShadowEffect(dock)
-        shadow.setBlurRadius(24)
-        shadow.setOffset(0, 6)
-        shadow.setColor(QColor(0, 0, 0, 32))
-        dock.setGraphicsEffect(shadow)
-        self._dock_shadow = shadow
+        self.dock = dock
 
         dock_row = QHBoxLayout(dock)
         dock_row.setContentsMargins(14, 8, 10, 8)
@@ -267,7 +263,6 @@ class MainWindow(QMainWindow):
         scan_tone = "dark" if spec.accent_fg.upper() != "#FFFFFF" else "white"
         self.scan_btn.setIcon(icons.load_ui_icon("search", scan_tone))
         self.exec_btn.setIcon(icons.load_ui_icon("trash", "white"))
-        self._dock_shadow.setColor(QColor(0, 0, 0, 95 if spec.polarity == "dark" else 28))
         self.header_bar.set_env_status(self.exiftool_path, self._discovered_sources)
 
     def _on_theme_changed(self, theme_id: str) -> None:
@@ -413,8 +408,9 @@ class MainWindow(QMainWindow):
     def _on_inspect_requested(self, key: str) -> None:
         if not key:
             return
-        info = self._current_tab().inspect_item(key)
-        self.preview_panel.open_lightbox(info, self._tr, self)
+        tab = self._current_tab()
+        info = tab.inspect_item(key)
+        self.preview_panel.open_lightbox(info, self._tr, self, inspect_resolver=tab.inspect_item)
 
     def _on_scan_clicked(self) -> None:
         tab = self._current_tab()
@@ -434,6 +430,7 @@ class MainWindow(QMainWindow):
             explicit_catalog=self.advanced_drawer.explicit_catalog(),
             no_catalog=self.advanced_drawer.chk_no_catalog.isChecked(),
             extra_raw_extensions=raw_exts,
+            pair_sibling_dirs=self.advanced_drawer.chk_pair_siblings.isChecked(),
         )
         job = tab.build_scan_job(ctx)
         if job is not None:
@@ -487,6 +484,7 @@ class MainWindow(QMainWindow):
         if total > 0:
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
+            self.status_label.setText(self._tr("StatusProgressCount", done, total))
 
     def _finish_worker_ui(self) -> None:
         self.scan_btn.setEnabled(True)

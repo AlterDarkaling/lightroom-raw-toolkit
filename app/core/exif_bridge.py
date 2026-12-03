@@ -175,7 +175,7 @@ def _percent_to_stars(pct: int) -> int:
     return 0
 
 
-def parse_exiftool_rating_obj(obj: dict | None) -> int:
+def parse_exiftool_rating_obj(obj: dict | None, protect_color_labels: bool = False) -> int:
     """Extract normalized star rating (1..5), 0 unrated, or -1 if unreadable/error."""
     if not isinstance(obj, dict):
         return -1
@@ -186,6 +186,14 @@ def parse_exiftool_rating_obj(obj: dict | None) -> int:
 
     best = 0
     for key, val in obj.items():
+        if re.search(r"(^|:)Label$", key, re.IGNORECASE):
+            if protect_color_labels:
+                vals = val if isinstance(val, list) else [val]
+                for v in vals:
+                    s = str(v).strip().lower() if v is not None else ""
+                    if s and s not in ("none", "0", "no label"):
+                        best = max(best, 1)
+            continue
         if not re.search(r"(^|:)(Rating|StarRating|RatingPercent|Pick|PickLabel)$", key):
             continue
         vals = val if isinstance(val, list) else [val]
@@ -216,11 +224,12 @@ def parse_exiftool_rating_obj(obj: dict | None) -> int:
 def get_file_rating_map(
     file_paths: list[Path],
     exiftool_path: Path,
-    batch_size: int = 1000,
+    batch_size: int = 250,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_flag: Callable[[], bool] | None = None,
+    protect_color_labels: bool = False,
 ) -> dict[Path, int]:
-    """Read star/pick ratings for files using ExifTool -fast -json batches."""
+    """Read star/pick/label ratings for files using ExifTool -fast -json batches."""
     result: dict[Path, int] = {}
     if not file_paths:
         return result
@@ -258,6 +267,7 @@ def get_file_rating_map(
                     "-StarRating",
                     "-Pick",
                     "-PickLabel",
+                    "-Label",
                     "-@",
                     str(arg_file),
                 ],
@@ -284,7 +294,7 @@ def get_file_rating_map(
             if not count_ok:
                 result[fp] = -1
             else:
-                result[fp] = parse_exiftool_rating_obj(parsed[idx])  # type: ignore[index]
+                result[fp] = parse_exiftool_rating_obj(parsed[idx], protect_color_labels=protect_color_labels)  # type: ignore[index]
 
     return result
 
@@ -341,50 +351,70 @@ def sidecar_belongs_to_raw(
     return True
 
 
-def sidecar_belongs_to_jpg(
-    xmp_path: Path, jpg_path: Path, dir_files_lower: dict[str, Path]
+def sidecar_belongs_to_companion(
+    xmp_path: Path, img_path: Path, dir_files_lower: dict[str, Path]
 ) -> bool | None:
-    """Return True if XMP is safe for JPG sidecar ownership, False if RAW/HIF conflict, None if unreadable."""
+    """Return True if XMP is safe for JPG/HEIF sidecar ownership, False if RAW conflict, None if unreadable."""
     try:
         text = xmp_path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
 
-    jpg_file = jpg_path.name
-    says_jpg = False
-    if re.search(r'SidecarForExtension="(JPG|JPEG)"', text, re.IGNORECASE):
-        says_jpg = True
-    if re.search(rf'RawFileName="{re.escape(jpg_file)}"', text, re.IGNORECASE):
-        says_jpg = True
-    if re.search(r'dc:format="image/jpeg"', text, re.IGNORECASE) or re.search(
-        r"<dc:format>\s*image/jpeg\s*</dc:format>", text, re.IGNORECASE
-    ):
-        says_jpg = True
+    img_file = img_path.name
+    img_ext_l = img_path.suffix.lower()
+    if img_ext_l in (".hif", ".heic"):
+        ext_pat = r"(HIF|HEIC)"
+        allowed_mimes = ("image/heif", "image/heic")
+        ext_end_pat = r"\.(hif|heic)$"
+    else:
+        ext_pat = r"(JPG|JPEG)"
+        allowed_mimes = ("image/jpeg",)
+        ext_end_pat = r"\.(jpg|jpeg)$"
+
+    says_img = False
+    if re.search(rf'SidecarForExtension="{ext_pat}"', text, re.IGNORECASE):
+        says_img = True
+    if re.search(rf'RawFileName="{re.escape(img_file)}"', text, re.IGNORECASE):
+        says_img = True
+    for mime in allowed_mimes:
+        if re.search(rf'dc:format="{re.escape(mime)}"', text, re.IGNORECASE) or re.search(
+            rf"<dc:format>\s*{re.escape(mime)}\s*</dc:format>", text, re.IGNORECASE
+        ):
+            says_img = True
+            break
 
     says_other = False
     m = re.search(r'SidecarForExtension="([^"]+)"', text, re.IGNORECASE)
-    if m and not re.match(r"^(JPG|JPEG)$", m.group(1), re.IGNORECASE):
+    if m and not re.match(rf"^{ext_pat}$", m.group(1), re.IGNORECASE):
         says_other = True
     m = re.search(r'dc:format="([^"]+)"', text, re.IGNORECASE)
-    if m and m.group(1).strip().lower() != "image/jpeg":
+    if m and m.group(1).strip().lower() not in allowed_mimes:
         says_other = True
     m = re.search(r"<dc:format>([^<]+)</dc:format>", text, re.IGNORECASE)
-    if m and m.group(1).strip().lower() != "image/jpeg":
+    if m and m.group(1).strip().lower() not in allowed_mimes:
         says_other = True
     m = re.search(r'RawFileName="([^"]+)"', text, re.IGNORECASE)
-    if m and not re.search(r"\.(jpg|jpeg)$", m.group(1), re.IGNORECASE):
+    if m and not re.search(ext_end_pat, m.group(1), re.IGNORECASE):
         says_other = True
 
-    if says_other and not says_jpg:
+    if says_other and not says_img:
         return False
-    if says_jpg:
+    if says_img:
         return True
 
-    base_lower = jpg_path.stem.lower()
-    for ext in list(DEFAULT_RAW_EXTENSIONS) + [".hif", ".heic"]:
+    base_lower = img_path.stem.lower()
+    other_comps = {e for e in COMPANION_IMAGE_EXTENSIONS if e not in ((".hif", ".heic") if img_ext_l in (".hif", ".heic") else (".jpg", ".jpeg"))}
+    for ext in list(DEFAULT_RAW_EXTENSIONS) + list(other_comps):
         if (base_lower + ext) in dir_files_lower:
             return False
     return True
+
+
+def sidecar_belongs_to_jpg(
+    xmp_path: Path, jpg_path: Path, dir_files_lower: dict[str, Path]
+) -> bool | None:
+    """Return True if XMP is safe for JPG sidecar ownership, False if RAW/HIF conflict, None if unreadable."""
+    return sidecar_belongs_to_companion(xmp_path, jpg_path, dir_files_lower)
 
 
 def write_ratings_to_jpgs(
@@ -401,53 +431,58 @@ def write_ratings_to_jpgs(
 
     for rating, paths in sorted(items_by_rating.items()):
         pct = RATING_PERCENT_MAP.get(rating, 0)
-        for start in range(0, len(paths), batch_size):
-            if cancel_flag and cancel_flag():
-                return failures
-            slice_paths = paths[start : start + batch_size]
-            arg_file: Path | None = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    "w", encoding="utf-8", suffix=".txt", prefix="lrt_wr_", delete=False
-                ) as fh:
-                    arg_file = Path(fh.name)
-                    fh.write("\n".join(str(p) for p in slice_paths) + "\n")
+        jpg_paths = [p for p in paths if p.suffix.lower() not in (".hif", ".heic")]
+        heif_paths = [p for p in paths if p.suffix.lower() in (".hif", ".heic")]
+        groups = [
+            (jpg_paths, [f"-XMP:Rating={rating}", f"-EXIF:Rating={rating}", f"-EXIF:RatingPercent={pct}"]),
+            (heif_paths, [f"-XMP:Rating={rating}", f"-EXIF:Rating={rating}"]),
+        ]
+        for target_paths, tag_args in groups:
+            for start in range(0, len(target_paths), batch_size):
+                if cancel_flag and cancel_flag():
+                    return failures
+                slice_paths = target_paths[start : start + batch_size]
+                arg_file: Path | None = None
+                try:
+                    with tempfile.NamedTemporaryFile(
+                        "w", encoding="utf-8", suffix=".txt", prefix="lrt_wr_", delete=False
+                    ) as fh:
+                        arg_file = Path(fh.name)
+                        fh.write("\n".join(str(p) for p in slice_paths) + "\n")
 
-                proc = subprocess.run(
-                    [
-                        str(exiftool_path),
-                        "-P",
-                        "-overwrite_original",
-                        "-charset",
-                        "filename=UTF8",
-                        f"-XMP:Rating={rating}",
-                        f"-EXIF:Rating={rating}",
-                        f"-EXIF:RatingPercent={pct}",
-                        "-@",
-                        str(arg_file),
-                    ],
-                    capture_output=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=300,
-                    **subprocess_no_window_kwargs(),
-                )
-                if proc.returncode != 0:
-                    err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()
+                    proc = subprocess.run(
+                        [
+                            str(exiftool_path),
+                            "-P",
+                            "-overwrite_original",
+                            "-charset",
+                            "filename=UTF8",
+                            *tag_args,
+                            "-@",
+                            str(arg_file),
+                        ],
+                        capture_output=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=300,
+                        **subprocess_no_window_kwargs(),
+                    )
+                    if proc.returncode != 0:
+                        err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()
+                        for p in slice_paths:
+                            failures.append((p, err))
+                except Exception as exc:
                     for p in slice_paths:
-                        failures.append((p, err))
-            except Exception as exc:
-                for p in slice_paths:
-                    failures.append((p, str(exc)))
-            finally:
-                if arg_file and arg_file.exists():
-                    try:
-                        arg_file.unlink()
-                    except OSError:
-                        pass
-            done += len(slice_paths)
-            if progress_cb:
-                progress_cb(done, total)
+                        failures.append((p, str(exc)))
+                finally:
+                    if arg_file and arg_file.exists():
+                        try:
+                            arg_file.unlink()
+                        except OSError:
+                            pass
+                done += len(slice_paths)
+                if progress_cb:
+                    progress_cb(done, total)
 
     return failures
 
@@ -478,6 +513,9 @@ def write_xmp_sidecar(
         return
 
     esc_name = xml_escape(jpg_name, {'"': "&quot;"})
+    ext_l = Path(jpg_name).suffix.lower()
+    ext_bare = ext_l.lstrip(".").upper() or "JPG"
+    mime = "image/heif" if ext_l == ".hif" else ("image/heic" if ext_l == ".heic" else "image/jpeg")
     xml = (
         '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">\n'
         ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
@@ -486,8 +524,8 @@ def write_xmp_sidecar(
         '    xmlns:aux="http://ns.adobe.com/exif/1.0/aux/"\n'
         '    xmlns:dc="http://purl.org/dc/elements/1.1/"\n'
         '    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n'
-        '   dc:format="image/jpeg"\n'
-        '   aux:SidecarForExtension="JPG"\n'
+        f'   dc:format="{mime}"\n'
+        f'   aux:SidecarForExtension="{ext_bare}"\n'
         f'   crs:RawFileName="{esc_name}"\n'
         f'   xmp:Rating="{int(rating)}"/>\n'
         " </rdf:RDF>\n"

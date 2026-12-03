@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
 import re
+import shutil
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from app.core import exif_bridge, logger, platform_paths, ratings_db, trash
 from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
+
+STAGING_DIR_NAME = "_ToDelete_Staging"
 
 
 def try_parse_date_prefix(name: str) -> date | None:
@@ -58,6 +62,7 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
     total_sidecars = 0
     total_acr = 0
     total_raw_only = 0
+    total_orphan = 0
     fmt_counts: dict[str, int] = {}
     no_xmp_groups = 0
 
@@ -65,6 +70,7 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
         grp_cnt = 0
         grp_bytes = 0
         grp_ro = 0
+        grp_orphan = 0
         for it in grp.items:
             if not it.checked:
                 continue
@@ -72,6 +78,8 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
             grp_bytes += it.size_bytes
             if it.is_raw_only:
                 grp_ro += 1
+            if it.is_orphan_raw:
+                grp_orphan += 1
             total_count += 1
             total_bytes += it.size_bytes
             total_sidecars += len(it.delete_sidecars)
@@ -79,11 +87,14 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
                 total_acr += 1
             if it.is_raw_only:
                 total_raw_only += 1
+            if it.is_orphan_raw:
+                total_orphan += 1
             fmt_counts[it.extension] = fmt_counts.get(it.extension, 0) + 1
 
         grp.checked_target_count = grp_cnt
         grp.checked_target_bytes = grp_bytes
         grp.checked_raw_only_count = grp_ro
+        grp.checked_orphan_count = grp_orphan
         grp.checked = grp_cnt > 0 and all(it.checked for it in grp.items)
         grp.has_no_xmp_zero_rated = (grp.xmp_count == 0 and grp.kept_rated == 0 and grp_cnt > 0)
         if grp.has_no_xmp_zero_rated:
@@ -94,6 +105,7 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
     plan.checked_sidecar_count = total_sidecars
     plan.checked_acr_count = total_acr
     plan.checked_raw_only_count = total_raw_only
+    plan.checked_orphan_count = total_orphan
     plan.checked_format_counts = dict(sorted(fmt_counts.items()))
     plan.no_xmp_zero_group_count = no_xmp_groups
     return plan
@@ -143,6 +155,10 @@ def scan_cleanup_plan(
     keep_recent_days: int | None = None,
     use_file_date: bool = False,
     delete_raw_only: bool = False,
+    include_orphan_raw: bool = False,
+    protect_color_labels: bool = False,
+    pair_sibling_dirs: bool = False,
+    cleanup_mode: str = "trash",
     raw_extensions: list[str] | None = None,
     explicit_catalog: Path | None = None,
     no_catalog: bool = False,
@@ -184,7 +200,43 @@ def scan_cleanup_plan(
         lock_warnings = db_res.lock_warnings
 
     groups_by_key: dict[str, CleanupGroup] = {}
-    raw_candidates: list[tuple[str, Path, Path, str, tuple[Path, ...], tuple[Path, ...], bool, tuple[Path, ...], Path | None]] = []
+    raw_candidates: list[tuple[str, Path, Path, str, tuple[Path, ...], tuple[Path, ...], bool, tuple[Path, ...], Path | None, bool, tuple[Path, ...]]] = []
+    comp_ext_set = set(platform_paths.COMPANION_IMAGE_EXTENSIONS)
+    sibling_cache: dict[Path, tuple[list[Path], dict[str, Path], bool]] = {}
+
+    def _get_sibling_info(cur_dir: Path) -> tuple[list[Path], dict[str, Path], bool]:
+        if not pair_sibling_dirs:
+            return [], {}, False
+        cached = sibling_cache.get(cur_dir)
+        if cached is not None:
+            return cached
+        sib_dirs = platform_paths.find_sibling_dirs(cur_dir, "img")
+        sib_map: dict[str, Path] = {}
+        sib_has_comp = False
+        for sd in sib_dirs:
+            try:
+                for p in sd.iterdir():
+                    if p.is_file() and p.suffix.lower() in comp_ext_set:
+                        sib_has_comp = True
+                        sib_map.setdefault(p.name.lower(), p)
+            except OSError:
+                continue
+        res = (sib_dirs, sib_map, sib_has_comp)
+        sibling_cache[cur_dir] = res
+        return res
+
+    def _find_companions(cur_dir: Path, lower_map: dict[str, Path], base_lower: str) -> tuple[tuple[Path, ...], bool, tuple[Path, ...]]:
+        sib_dirs, sib_map, sib_has_comp = _get_sibling_info(cur_dir)
+        comps: list[Path] = []
+        seen_c: set[Path] = set()
+        for ce in platform_paths.COMPANION_IMAGE_EXTENSIONS:
+            ck = base_lower + ce
+            for mp in (lower_map, sib_map):
+                cp = mp.get(ck)
+                if cp is not None and cp not in seen_c:
+                    seen_c.add(cp)
+                    comps.append(cp)
+        return tuple(comps), sib_has_comp, tuple(sib_dirs)
 
     def _collect_dir_files(dir_path: Path) -> list[Path]:
         try:
@@ -204,12 +256,14 @@ def scan_cleanup_plan(
             kept_unknown=0,
             kept_raw_only=0,
         )
-        for cur_dir_str, _, file_names in os.walk(root):
+        for cur_dir_str, dir_names, file_names in os.walk(root):
+            dir_names[:] = [d for d in dir_names if d != STAGING_DIR_NAME]
             if cancel_flag and cancel_flag():
                 break
             cur_dir = Path(cur_dir_str)
             files = [cur_dir / fn for fn in file_names]
             lower_map = {f.name.lower(): f for f in files}
+            dir_has_comp = any(f.suffix.lower() in comp_ext_set for f in files)
             xmp_cnt = sum(1 for f in files if f.suffix.lower() == ".xmp")
             raws: list[Path] = []
             for f in files:
@@ -226,20 +280,23 @@ def scan_cleanup_plan(
             grp.xmp_count += xmp_cnt
             for rf in sorted(raws):
                 base_lower = rf.stem.lower()
-                comps = tuple(
-                    lower_map[base_lower + ce]
-                    for ce in platform_paths.COMPANION_IMAGE_EXTENSIONS
-                    if (base_lower + ce) in lower_map
-                )
+                comps, sib_has_comp, sib_dirs = _find_companions(cur_dir, lower_map, base_lower)
                 acr_path = lower_map.get(base_lower + ".acr")
                 del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
                 raw_candidates.append(
-                    (flat_key, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path)
+                    (flat_key, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path, dir_has_comp or sib_has_comp, sib_dirs)
                 )
     else:
-        for folder in sorted((d for d in root.iterdir() if d.is_dir()), key=lambda p: p.name):
+        cand_folders = sorted(
+            (d for d in root.iterdir() if d.is_dir() and d.name != STAGING_DIR_NAME),
+            key=lambda p: p.name,
+        )
+        total_f = len(cand_folders)
+        for f_idx, folder in enumerate(cand_folders, 1):
             if cancel_flag and cancel_flag():
                 break
+            if progress_cb and total_f > 0:
+                progress_cb(f_idx, total_f)
             fd = try_parse_date_prefix(folder.name)
             if fd is None or fd >= cutoff:
                 continue
@@ -247,11 +304,16 @@ def scan_cleanup_plan(
             gkey = str(folder)
             folder_raw_cnt = 0
             folder_xmp_cnt = 0
+            folder_has_comp = False
             folder_cands = []
-            for cur_dir_str, _, file_names in os.walk(folder):
+            for cur_dir_str, dir_names, file_names in os.walk(folder):
+                dir_names[:] = [d for d in dir_names if d != STAGING_DIR_NAME]
                 cur_dir = Path(cur_dir_str)
                 files = [cur_dir / fn for fn in file_names]
                 lower_map = {f.name.lower(): f for f in files}
+                dir_has_comp = any(f.suffix.lower() in comp_ext_set for f in files)
+                if dir_has_comp:
+                    folder_has_comp = True
                 raws = [f for f in files if f.suffix.lower() in raw_ext_set]
                 if not raws:
                     continue
@@ -259,15 +321,13 @@ def scan_cleanup_plan(
                 folder_xmp_cnt += sum(1 for f in files if f.suffix.lower() == ".xmp")
                 for rf in sorted(raws):
                     base_lower = rf.stem.lower()
-                    comps = tuple(
-                        lower_map[base_lower + ce]
-                        for ce in platform_paths.COMPANION_IMAGE_EXTENSIONS
-                        if (base_lower + ce) in lower_map
-                    )
+                    comps, sib_has_comp, sib_dirs = _find_companions(cur_dir, lower_map, base_lower)
+                    if sib_has_comp:
+                        folder_has_comp = True
                     acr_path = lower_map.get(base_lower + ".acr")
                     del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
                     folder_cands.append(
-                        (gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path)
+                        (gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path, dir_has_comp or sib_has_comp, sib_dirs)
                     )
             if folder_raw_cnt == 0:
                 continue
@@ -280,6 +340,7 @@ def scan_cleanup_plan(
                 kept_rated=0,
                 kept_unknown=0,
                 kept_raw_only=0,
+                is_pure_raw_folder=not folder_has_comp,
             )
             raw_candidates.extend(folder_cands)
 
@@ -291,23 +352,29 @@ def scan_cleanup_plan(
     kept_rated = 0
     kept_unknown = 0
     kept_raw_only = 0
+    kept_orphan_raw = 0
     kept_by_db_hit = 0
     raw_ratings: dict[Path, int] = {}
 
     for cand in raw_candidates:
-        gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path = cand
+        gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path, dir_has_comp, sib_dirs = cand
         grp = groups_by_key[gkey]
-        cat_key = _norm_folder_key(cur_dir, base_lower)
-        db_rt = db_ratings.get(cat_key, 0)
+        db_rt = db_ratings.get(_norm_folder_key(cur_dir, base_lower), 0)
+        if db_rt < 1 and sib_dirs:
+            for sd in sib_dirs:
+                db_rt = max(db_rt, db_ratings.get(_norm_folder_key(sd, base_lower), 0))
         if db_rt >= 1:
             kept_rated += 1
             kept_by_db_hit += 1
             grp.kept_rated += 1
             continue
         is_raw_only = len(comps) == 0
-        if not delete_raw_only and is_raw_only:
+        is_orphan = is_raw_only and dir_has_comp
+        if is_raw_only and not delete_raw_only and not (include_orphan_raw and is_orphan):
             kept_raw_only += 1
             grp.kept_raw_only += 1
+            if is_orphan:
+                kept_orphan_raw += 1
             continue
         need_exif_cands.append(cand)
         if sc_err:
@@ -327,13 +394,14 @@ def scan_cleanup_plan(
             exiftool_path=exiftool_path,
             progress_cb=progress_cb,
             cancel_flag=cancel_flag,
+            protect_color_labels=protect_color_labels,
         )
         for fp, owner_raw in zip(files_to_scan, owners):
             r = et_map.get(fp, -1)
             raw_ratings[owner_raw] = exif_bridge.merge_rating(raw_ratings.get(owner_raw), r)
 
     all_items: list[CleanupItem] = []
-    for gkey, cur_dir, rf, base_lower, del_sc, _, _, comps, acr_path in need_exif_cands:
+    for gkey, cur_dir, rf, base_lower, del_sc, _, _, comps, acr_path, dir_has_comp, _sib in need_exif_cands:
         grp = groups_by_key[gkey]
         rt = raw_ratings.get(rf, -1)
         if rt >= 1:
@@ -351,6 +419,7 @@ def scan_cleanup_plan(
             grp.kept_unknown += 1
             continue
         is_raw_only = len(comps) == 0
+        is_orphan = is_raw_only and dir_has_comp
         item = CleanupItem(
             raw_path=rf,
             group_key=gkey,
@@ -363,6 +432,7 @@ def scan_cleanup_plan(
             is_raw_only=is_raw_only,
             acr_path=acr_path,
             checked=True,
+            is_orphan_raw=is_orphan,
         )
         grp.items.append(item)
         all_items.append(item)
@@ -382,8 +452,23 @@ def scan_cleanup_plan(
         kept_unknown=kept_unknown,
         kept_raw_only=kept_raw_only,
         kept_by_db_hit=kept_by_db_hit,
+        include_orphan_raw=include_orphan_raw,
+        kept_orphan_raw=kept_orphan_raw,
+        cleanup_mode=cleanup_mode,
     )
     return recalculate_cleanup_plan(plan)
+
+
+def _unique_staging_dest(dest: Path) -> Path:
+    if not dest.exists():
+        return dest
+    stem, suffix = dest.stem, dest.suffix
+    idx = 1
+    while True:
+        cand = dest.with_name(f"{stem}_{idx}{suffix}")
+        if not cand.exists():
+            return cand
+        idx += 1
 
 
 def execute_cleanup_plan(
@@ -392,8 +477,9 @@ def execute_cleanup_plan(
     trash_fn: Callable[[str], None] | None = None,
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_flag: Callable[[], bool] | None = None,
+    cleanup_mode: str | None = None,
 ) -> tuple[int, list[tuple[Path, str]], Path | None]:
-    """Send all checked RAW items (and paired owned sidecars/.acr) safely to Recycle Bin / Trash."""
+    """Send all checked RAW items safely to OS Recycle Bin or _ToDelete_Staging quarantine."""
     if plan.has_active_lr_lock and not plan.no_catalog:
         raise RuntimeError("Active Lightroom lock (.lrcat.lock); close Lightroom or enable NoCatalog first.")
 
@@ -401,13 +487,22 @@ def execute_cleanup_plan(
     if not checked_items:
         return 0, [], None
 
+    mode = cleanup_mode or plan.cleanup_mode or "trash"
     ok_raws = 0
     all_fails: list[tuple[Path, str]] = []
     log_lines = [
         f"Cleanup Root: {plan.root_path}",
         f"Rule: {plan.rule_desc}",
+        f"Mode: {mode}",
         f"Checked RAW count: {len(checked_items)}",
     ]
+
+    staging_batch_dir: Path | None = None
+    manifest_entries: list[dict[str, str]] = []
+    if mode == "staging":
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        staging_batch_dir = plan.root_path / STAGING_DIR_NAME / ts
+        staging_batch_dir.mkdir(parents=True, exist_ok=True)
 
     total = len(checked_items)
     for idx, it in enumerate(checked_items, 1):
@@ -418,15 +513,53 @@ def execute_cleanup_plan(
         batch.extend(it.delete_sidecars)
         if it.acr_path is not None:
             batch.append(it.acr_path)
-        moved, failed = trash.move_to_trash(batch, trash_fn=trash_fn)
-        if it.raw_path in moved:
-            ok_raws += 1
-            log_lines.append(f"[TRASHED] {it.raw_path}")
-        for fp, msg in failed:
-            all_fails.append((fp, msg))
-            log_lines.append(f"[FAILED] {fp} :: {msg}")
+
+        if mode == "staging" and staging_batch_dir is not None:
+            try:
+                rel_dir = it.folder_path.resolve().relative_to(plan.root_path.resolve())
+            except Exception:
+                rel_dir = Path(it.folder_path.name)
+            dest_dir = staging_batch_dir / rel_dir
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            raw_ok = False
+            for src in batch:
+                try:
+                    dst = _unique_staging_dest(dest_dir / src.name)
+                    shutil.move(str(src), str(dst))
+                    manifest_entries.append({"src": str(src), "dst": str(dst)})
+                    if src == it.raw_path:
+                        raw_ok = True
+                    log_lines.append(f"[STAGED] {src} -> {dst}")
+                except Exception as exc:
+                    all_fails.append((src, str(exc)))
+                    log_lines.append(f"[FAILED] {src} :: {exc}")
+            if raw_ok:
+                ok_raws += 1
+        else:
+            moved, failed = trash.move_to_trash(batch, trash_fn=trash_fn)
+            if it.raw_path in moved:
+                ok_raws += 1
+                log_lines.append(f"[TRASHED] {it.raw_path}")
+            for fp, msg in failed:
+                all_fails.append((fp, msg))
+                log_lines.append(f"[FAILED] {fp} :: {msg}")
         if progress_cb:
             progress_cb(idx, total)
+
+    if mode == "staging" and staging_batch_dir is not None:
+        manifest_path = staging_batch_dir / "staging_manifest.json"
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "RootPath": str(plan.root_path),
+                    "CreatedAt": datetime.now().isoformat(),
+                    "Files": manifest_entries,
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
     log_path = logger.create_operation_log(project_root, "raw_cleanup", log_lines)
     return ok_raws, all_fails, log_path

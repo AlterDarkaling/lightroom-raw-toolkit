@@ -69,6 +69,10 @@ class AdvancedDrawer(QWidget):
         self.txt_extra_exts = QLineEdit(self.content)
         form.addRow(self.lbl_adv_exts, self.txt_extra_exts)
 
+        self._sw_pair_siblings = SwitchRow(self.content)
+        self.chk_pair_siblings = self._sw_pair_siblings.switch
+        form.addRow("", self._sw_pair_siblings)
+
         self.content.hide()
         lay.addWidget(self.content)
 
@@ -76,11 +80,13 @@ class AdvancedDrawer(QWidget):
         self.chk_no_catalog.toggled.connect(self.noCatalogToggled.emit)
         self.chk_no_catalog.toggled.connect(lambda *_a: self.optionsChanged.emit())
         self.txt_extra_exts.textChanged.connect(lambda *_a: self.optionsChanged.emit())
+        self.chk_pair_siblings.toggled.connect(lambda *_a: self.optionsChanged.emit())
 
     def apply_theme(self, spec: ThemeSpec) -> None:
         tone = "light" if spec.polarity == "dark" else "dark"
         self.btn_toggle.setIcon(icons.load_ui_icon("sliders", tone))
         self._sw_no_catalog.apply_theme(spec)
+        self._sw_pair_siblings.apply_theme(spec)
 
     def _on_toggled(self, checked: bool) -> None:
         self.content.setVisible(checked)
@@ -108,5 +114,9 @@ class AdvancedDrawer(QWidget):
         self.txt_catalog_path.setPlaceholderText(tr("AdvCatalogPlaceholder"))
         self.btn_catalog_clear.setText(tr("AdvClearCatalog"))
         self._sw_no_catalog.lbl_title.setText(tr("AdvNoCatalog"))
+        self._sw_no_catalog.set_info_tip(tr("InfoTipNoCatalog"))
         self.lbl_adv_exts.setText(tr("AdvExtraExts"))
         self.txt_extra_exts.setPlaceholderText(tr("AdvExtraExtsPlaceholder"))
+        self._sw_pair_siblings.lbl_title.setText(tr("AdvPairSiblings"))
+        self._sw_pair_siblings.lbl_sub.setText(tr("AdvPairSiblingsSub"))
+        self._sw_pair_siblings.set_info_tip(tr("InfoTipPairSiblings"))

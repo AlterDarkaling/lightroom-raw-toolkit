@@ -15,6 +15,29 @@ fi
 echo "=== 1. Verifying Icon Assets ==="
 "$PYTHON_BIN" -m app.ui.icons
 
+TOOLS_TEMP_CREATED=0
+cleanup_tools() {
+  if [[ "$TOOLS_TEMP_CREATED" -eq 1 ]]; then
+    rm -rf "$ROOT_DIR/tools"
+  fi
+}
+trap cleanup_tools EXIT
+
+if [[ ! -f "$ROOT_DIR/tools/exiftool" ]] && command -v exiftool >/dev/null 2>&1; then
+  REAL_ET="$("$PYTHON_BIN" -c 'import os, shutil; print(os.path.realpath(shutil.which("exiftool")))')"
+  ET_BIN_DIR="$(dirname "$REAL_ET")"
+  mkdir -p "$ROOT_DIR/tools"
+  cp "$REAL_ET" "$ROOT_DIR/tools/exiftool"
+  chmod +x "$ROOT_DIR/tools/exiftool"
+  if [[ -d "$ET_BIN_DIR/../libexec/lib" ]]; then
+    cp -R "$ET_BIN_DIR/../libexec/lib" "$ROOT_DIR/tools/lib"
+  elif [[ -d "$ET_BIN_DIR/lib" ]]; then
+    cp -R "$ET_BIN_DIR/lib" "$ROOT_DIR/tools/lib"
+  fi
+  TOOLS_TEMP_CREATED=1
+  echo "Bundled macOS ExifTool from: $REAL_ET"
+fi
+
 echo "=== 2. Building LightroomRawToolkit.app via PyInstaller ==="
 rm -rf build dist
 "$PYTHON_BIN" -m PyInstaller --clean --noconfirm packaging/LightroomRawToolkit.spec

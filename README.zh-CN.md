@@ -44,7 +44,7 @@
 1. **下载免安装独立包（推荐，无需配置 Python）**：
    - 前往 [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases) 下载对应平台包：
      - **Windows 绿色版**：下载 `LightroomRawToolkit-win-x64.zip` 解压后直接双击 **`LightroomRawToolkit.exe`**（已内置 ExifTool，开箱即用）
-     - **macOS 版**：下载 `LightroomRawToolkit-macos-*.dmg` 将 **`LightroomRawToolkit.app`** 拖入应用程序（若提示缺 ExifTool，终端执行 `brew install exiftool` 即可）
+     - **macOS 版**：下载 `LightroomRawToolkit-macos-*.dmg` 将 **`LightroomRawToolkit.app`** 拖入应用程序（已随包内嵌 ExifTool；若从源码运行可执行 `brew install exiftool`）
 2. **或从源码运行 / 本地构建**：
    ```bash
    pip install -r requirements-gui.txt

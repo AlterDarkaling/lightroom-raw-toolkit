@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from app.core import logger, planner_sync
 from app.core.models import SyncPlan
+from app.ui.widgets import InfoTipBadge
 from app.ui.workflows import (
     ExecContext,
     ExecuteRequest,
@@ -60,7 +61,13 @@ class SyncTab(WorkflowTab):
         self.sync_mode_group.addButton(self.rad_sync_jpg)
         self.sync_mode_group.addButton(self.rad_sync_sidecar)
         mode_lay.addWidget(self.rad_sync_jpg)
-        mode_lay.addWidget(self.rad_sync_sidecar)
+        sc_row = QHBoxLayout()
+        sc_row.setContentsMargins(0, 0, 0, 0)
+        sc_row.setSpacing(5)
+        self.info_sync_sidecar = InfoTipBadge(sec_mode)
+        sc_row.addWidget(self.rad_sync_sidecar, stretch=1)
+        sc_row.addWidget(self.info_sync_sidecar)
+        mode_lay.addLayout(sc_row)
         lay.addWidget(sec_mode)
 
         sep1 = QFrame(self)
@@ -116,9 +123,16 @@ class SyncTab(WorkflowTab):
         src_lay.setContentsMargins(2, 2, 2, 4)
         src_lay.setSpacing(7)
 
+        src_hdr = QHBoxLayout()
+        src_hdr.setContentsMargins(0, 0, 0, 0)
+        src_hdr.setSpacing(5)
         self.lbl_source_title = QLabel(sec_src)
         self.lbl_source_title.setObjectName("SectionTitle")
-        src_lay.addWidget(self.lbl_source_title)
+        self.info_sync_source = InfoTipBadge(sec_src)
+        src_hdr.addWidget(self.lbl_source_title)
+        src_hdr.addWidget(self.info_sync_source)
+        src_hdr.addStretch(1)
+        src_lay.addLayout(src_hdr)
 
         self.cmb_sync_source = QComboBox(sec_src)
         self.cmb_sync_source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -148,6 +162,8 @@ class SyncTab(WorkflowTab):
         self.lbl_source_title.setText(tr("SectionSyncSource"))
         self.rad_sync_jpg.setText(tr("SyncWriteJpg"))
         self.rad_sync_sidecar.setText(tr("SyncWriteSidecar"))
+        self.info_sync_sidecar.set_info_text(tr("InfoTipSyncSidecar"))
+        self.info_sync_source.set_info_text(tr("InfoTipSyncSource"))
         self.rad_sync_all.setText(tr("SyncScopeAll"))
         self.rad_sync_recent.setText(tr("SyncScopeRecent"))
         self.spin_sync_days.setSuffix(tr("DaysUnit"))
@@ -174,6 +190,7 @@ class SyncTab(WorkflowTab):
                 rating_source=rsrc,
                 explicit_catalog=ctx.explicit_catalog,
                 no_catalog=ctx.no_catalog,
+                pair_sibling_dirs=ctx.pair_sibling_dirs,
                 progress_cb=prog,
                 cancel_flag=cancel,
             )
@@ -232,6 +249,10 @@ class SyncTab(WorkflowTab):
                 companion_images=(),
                 checkable=True,
                 checked=it.checked,
+                group_key=it.folder_key,
+                size_bytes=it.size_bytes,
+                badge_text=(f"★{it.target_rating}" if it.existing_rating == 0 else f"{it.existing_rating}→★{it.target_rating}"),
+                badge_kind="star",
             )
             for it in plan.items
         ]

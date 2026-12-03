@@ -185,6 +185,41 @@ class TestSyncAndRollback(unittest.TestCase):
             self.assertEqual(rmap[j1], 0)
             self.assertEqual(rmap[j2], 5)
 
+    def test_sync_heif_sidecar_and_sibling_dir_pairing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            photos = root / "Photos"
+            day = photos / "2026-04-01"
+            raw_dir = day / "RAW"
+            jpg_dir = day / "JPG"
+            raw_dir.mkdir(parents=True)
+            jpg_dir.mkdir(parents=True)
+            proj.mkdir()
+
+            _make_jpg(raw_dir / "P01.ARW")
+            _write_test_xmp(raw_dir / "P01.ARW.xmp", 4, "ARW", "P01.ARW")
+            hif_p = jpg_dir / "P01.HIF"
+            _make_jpg(hif_p)
+
+            plan = planner_sync.scan_sync_plan(
+                jpg_root=photos,
+                exiftool_path=self.et,
+                sidecar_only=True,
+                no_catalog=True,
+                rating_source="files",
+                pair_sibling_dirs=True,
+            )
+            self.assertEqual([it.jpg_path for it in plan.items], [hif_p])
+            self.assertEqual(plan.items[0].target_rating, 4)
+
+            written, failed, _bdir, _ = planner_sync.execute_sync_plan(plan, project_root=proj, exiftool_path=self.et)
+            self.assertEqual((written, failed), (1, 0))
+            xmp_txt = (jpg_dir / "P01.xmp").read_text(encoding="utf-8")
+            self.assertIn('dc:format="image/heif"', xmp_txt)
+            self.assertIn('SidecarForExtension="HIF"', xmp_txt)
+            self.assertIn('xmp:Rating="4"', xmp_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

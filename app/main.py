@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtWidgets import QApplication
 
 from app.ui.icons import load_app_icon
@@ -46,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
                 Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
             )
         app = QApplication(sys.argv[:1])
+        if sys.platform == "win32":
+            f = app.font()
+            f.setHintingPreference(QFont.HintingPreference.PreferFullHinting)
+            app.setFont(f)
     app.setWindowIcon(load_app_icon())
 
     init_root = Path(args.root) if args.root else None

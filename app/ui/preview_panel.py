@@ -29,10 +29,12 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QListView,
+    QMenu,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -52,7 +54,7 @@ from app.core.thumbnails import ThumbnailLoader
 from app.ui import icons
 from app.ui.theme import ThemeSpec, build_theme_spec
 from app.ui.widgets import LightboxDialog
-from app.ui.workflows import LightboxInfo, PreviewSnapshot
+from app.ui.workflows import LightboxInfo, PreviewItemRow, PreviewSnapshot
 from app.workers import ThumbSignals, ThumbTask
 
 
@@ -70,6 +72,12 @@ class _ThumbEntry:
     aspect: float = 1.5
     pixmap: QPixmap | None = None
     row_index: int = -1
+    group_key: str = ""
+    size_bytes: int = 0
+    badge_text: str = ""
+    badge_kind: str = ""
+    is_orphan: bool = False
+    orig_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -258,15 +266,17 @@ class JustifiedRowDelegate(QStyledItemDelegate):
 
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
 
         base_font = painter.font()
+        base_pt = base_font.pointSize()
         title_font = QFont(base_font)
-        if title_font.pointSizeF() > 8.5:
-            title_font.setPointSizeF(title_font.pointSizeF() - 0.6)
+        if base_pt > 8:
+            title_font.setPointSize(max(8, base_pt - 1))
         sub_font = QFont(base_font)
-        if sub_font.pointSizeF() > 8.5:
-            sub_font.setPointSizeF(sub_font.pointSizeF() - 1.3)
+        if base_pt > 8:
+            sub_font.setPointSize(max(7, base_pt - 2))
         sub_fm = QFontMetrics(sub_font)
 
         for tile in jrow.tiles:
@@ -310,6 +320,15 @@ class JustifiedRowDelegate(QStyledItemDelegate):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(ring_path)
 
+            if self._view.hasFocus() and ent.index == self._view._focused_idx:
+                focus_pen = QPen(QColor(spec.text_primary), 1.4, Qt.PenStyle.DotLine)
+                painter.setPen(focus_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                f_rect = QRectF(img_rect).adjusted(2.5, 2.5, -2.5, -2.5)
+                fpath = QPainterPath()
+                fpath.addRoundedRect(f_rect, 6.5, 6.5)
+                painter.drawPath(fpath)
+
             # Embedded top-right macOS circular checkmark badge inside image corner
             if ent.checkable and img_rect.width() >= 48 and img_rect.height() >= 48:
                 badge = QRect(img_rect.right() - 27, img_rect.top() + 7, 20, 20)
@@ -346,6 +365,31 @@ class JustifiedRowDelegate(QStyledItemDelegate):
                 painter.drawLine(QPoint(zb.left() + 6, zb.bottom() - 6), QPoint(zb.right() - 6, zb.top() + 6))
                 painter.drawLine(QPoint(zb.right() - 10, zb.top() + 6), QPoint(zb.right() - 6, zb.top() + 6))
                 painter.drawLine(QPoint(zb.right() - 6, zb.top() + 6), QPoint(zb.right() - 6, zb.top() + 10))
+
+            # Embedded top-left status/star/orphan badge pill inside image corner
+            if ent.badge_text and img_rect.width() >= 58 and img_rect.height() >= 48:
+                bf = QFont(base_font)
+                if base_pt > 8:
+                    bf.setPointSize(max(7, base_pt - 2))
+                bf.setWeight(QFont.Weight.DemiBold)
+                bfm = QFontMetrics(bf)
+                bw = min(img_rect.width() - 38, bfm.horizontalAdvance(ent.badge_text) + 12)
+                if bw >= 24:
+                    brect = QRect(img_rect.left() + 7, img_rect.top() + 7, bw, 18)
+                    bpath = QPainterPath()
+                    bpath.addRoundedRect(QRectF(brect), 9.0, 9.0)
+                    if ent.badge_kind == "warn":
+                        painter.fillPath(bpath, QColor(217, 119, 6, 222))
+                        painter.setPen(QColor("#FFFFFF"))
+                    elif ent.badge_kind == "star":
+                        painter.fillPath(bpath, QColor(20, 20, 24, 196))
+                        painter.setPen(QColor("#FBBF24"))
+                    else:
+                        painter.fillPath(bpath, QColor(24, 24, 28, 175))
+                        painter.setPen(QColor("#F5F5F7"))
+                    painter.setFont(bf)
+                    btxt = bfm.elidedText(ent.badge_text, Qt.TextElideMode.ElideRight, brect.width() - 8)
+                    painter.drawText(brect, Qt.AlignmentFlag.AlignCenter, btxt)
 
             # Single-line compact footer (responsive to narrow portrait tiles)
             fw = footer_rect.width()
@@ -396,6 +440,7 @@ class JustifiedGalleryView(QListView):
         self._target_row_h: int = 156
         self._hover_key: str | None = None
         self._pressed_idx: int | None = None
+        self._focused_idx: int = -1
         self._last_avail_w: int = -1
 
         self._model = JustifiedRowModel(self)
@@ -450,6 +495,7 @@ class JustifiedGalleryView(QListView):
         self._entry_by_key = {e.key: e for e in entries}
         self._hover_key = None
         self._pressed_idx = None
+        self._focused_idx = 0 if entries else -1
         avail_w = self._effective_viewport_width()
         self._last_avail_w = avail_w
         rows = pack_justified_rows(self._entries, avail_w, self._target_row_h)
@@ -564,7 +610,55 @@ class JustifiedGalleryView(QListView):
         if event.button() == Qt.MouseButton.LeftButton:
             ent = self._entry_at_pos(event.position().toPoint())
             self._pressed_idx = ent.index if ent is not None else None
+            if ent is not None:
+                self._set_focused_idx(ent.index)
         super().mousePressEvent(event)
+
+    def _set_focused_idx(self, new_idx: int) -> None:
+        if not self._entries:
+            self._focused_idx = -1
+            return
+        clamped = max(0, min(len(self._entries) - 1, int(new_idx)))
+        old_idx = self._focused_idx
+        self._focused_idx = clamped
+        if 0 <= old_idx < len(self._entries):
+            self.repaint_entry(old_idx)
+        self.repaint_entry(clamped)
+        r_idx = self._entries[clamped].row_index
+        if 0 <= r_idx < self._model.rowCount():
+            self.scrollTo(self._model.index(r_idx, 0), QAbstractItemView.ScrollHint.EnsureVisible)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if not self._entries:
+            super().keyPressEvent(event)
+            return
+        k = event.key()
+        cur = self._focused_idx if 0 <= self._focused_idx < len(self._entries) else 0
+        if k == Qt.Key.Key_Left:
+            self._set_focused_idx(cur - 1)
+            return
+        if k == Qt.Key.Key_Right:
+            self._set_focused_idx(cur + 1)
+            return
+        if k in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            cur_ent = self._entries[cur]
+            cur_row = self._model.row_at(cur_ent.row_index)
+            target_row_idx = cur_ent.row_index + (-1 if k == Qt.Key.Key_Up else 1)
+            nxt_row = self._model.row_at(target_row_idx)
+            if cur_row is not None and nxt_row is not None and nxt_row.tiles:
+                cur_cx = next((t.img_rect.center().x() for t in cur_row.tiles if t.entry_index == cur), 0)
+                best_tile = min(nxt_row.tiles, key=lambda t: abs(t.img_rect.center().x() - cur_cx))
+                self._set_focused_idx(best_tile.entry_index)
+            return
+        if k == Qt.Key.Key_Space:
+            self._set_focused_idx(cur)
+            self.entryClicked.emit(cur)
+            return
+        if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._set_focused_idx(cur)
+            self.entryDoubleClicked.emit(cur)
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton and self._pressed_idx is not None:
@@ -610,10 +704,14 @@ class PreviewPanel(QWidget):
         self._preview_gen = 0
         self._populating = False
         self._thumb_items_by_path: dict[str, _ThumbEntry] = {}
+        self._all_entries: list[_ThumbEntry] = []
+        self._all_rows_by_key: dict[str, PreviewItemRow] = {}
         self._thumb_specs: list[tuple[Path, tuple[Path, ...]]] = []
         self._thumb_requested_rows: set[int] = set()
         self._last_thumb_click: tuple[str, bool, float] | None = None
         self._folder_chips: list[QPushButton] = []
+        self._all_folder_chip: QPushButton | None = None
+        self._active_folder_filter: str | None = None
         self._tr: Callable[..., str] = lambda k, *_a: k
         self._polarity = "light"
 
@@ -637,18 +735,28 @@ class PreviewPanel(QWidget):
         controls_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         head_row = QHBoxLayout(controls_bar)
         head_row.setContentsMargins(0, 0, 0, 0)
-        head_row.setSpacing(8)
+        head_row.setSpacing(6)
 
-        self.btn_toggle_folder_table = QPushButton(controls_bar)
-        self.btn_toggle_folder_table.setObjectName("GhostBtn")
-        self.btn_toggle_folder_table.setCheckable(True)
-        self.btn_toggle_folder_table.toggled.connect(self._on_toggle_folder_table)
-        self.btn_toggle_folder_table.hide()
+        self.cmb_filter = QComboBox(controls_bar)
+        self.cmb_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_filter.setMinimumContentsLength(7)
+        self.cmb_filter.setMaximumWidth(132)
+        for fk in ("all", "checked", "unchecked", "orphan"):
+            self.cmb_filter.addItem("", fk)
+        self.cmb_filter.currentIndexChanged.connect(lambda _i: self._apply_filters_and_sort())
+
+        self.cmb_sort = QComboBox(controls_bar)
+        self.cmb_sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_sort.setMinimumContentsLength(7)
+        self.cmb_sort.setMaximumWidth(120)
+        for sk in ("default", "name", "size_desc"):
+            self.cmb_sort.addItem("", sk)
+        self.cmb_sort.currentIndexChanged.connect(lambda _i: self._apply_filters_and_sort())
 
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal, controls_bar)
         self.zoom_slider.setRange(118, 224)
         self.zoom_slider.setValue(156)
-        self.zoom_slider.setFixedWidth(84)
+        self.zoom_slider.setFixedWidth(58)
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
 
         self.btn_view_grid = QPushButton(controls_bar)
@@ -672,10 +780,11 @@ class PreviewPanel(QWidget):
         self.btn_select_all.setObjectName("GhostBtn")
         self.btn_unselect_all = QPushButton(controls_bar)
         self.btn_unselect_all.setObjectName("GhostBtn")
-        self.btn_select_all.clicked.connect(lambda: self.allToggled.emit(True))
-        self.btn_unselect_all.clicked.connect(lambda: self.allToggled.emit(False))
+        self.btn_select_all.clicked.connect(lambda: self._emit_select_scope(True))
+        self.btn_unselect_all.clicked.connect(lambda: self._emit_select_scope(False))
 
-        head_row.addWidget(self.btn_toggle_folder_table)
+        head_row.addWidget(self.cmb_filter)
+        head_row.addWidget(self.cmb_sort)
         head_row.addStretch(1)
         head_row.addWidget(self.zoom_slider)
         head_row.addLayout(view_toggle)
@@ -704,17 +813,24 @@ class PreviewPanel(QWidget):
         self.folder_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.folder_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.folder_scroll.setFixedHeight(44)
-        self.folder_scroll.viewport().setAutoFillBackground(False)
+        self.folder_scroll.viewport().setAutoFillBackground(True)
         self.folder_strip_host = QWidget(self.folder_scroll)
         self.folder_strip_host.setObjectName("FolderStripHost")
-        self.folder_strip_host.setAutoFillBackground(False)
+        self.folder_strip_host.setAutoFillBackground(True)
         self.folder_strip_lay = QHBoxLayout(self.folder_strip_host)
         self.folder_strip_lay.setContentsMargins(2, 2, 2, 8)
         self.folder_strip_lay.setSpacing(7)
         self.folder_strip_lay.addStretch(1)
         self.folder_scroll.setWidget(self.folder_strip_host)
 
+        self.btn_toggle_folder_table = QPushButton(self.folder_bar)
+        self.btn_toggle_folder_table.setObjectName("GhostBtn")
+        self.btn_toggle_folder_table.setCheckable(True)
+        self.btn_toggle_folder_table.toggled.connect(self._on_toggle_folder_table)
+        self.btn_toggle_folder_table.hide()
+
         fb_lay.addWidget(self.folder_scroll, stretch=1)
+        fb_lay.addWidget(self.btn_toggle_folder_table)
         self.folder_bar.hide()
         lay.addWidget(self.folder_bar)
 
@@ -802,6 +918,17 @@ class PreviewPanel(QWidget):
         self.btn_toggle_folder_table.setText(
             tr("FolderTableToggleHide") if self.btn_toggle_folder_table.isChecked() else tr("FolderTableToggleShow")
         )
+        filter_keys = ("FilterAll", "FilterChecked", "FilterUnchecked", "FilterOrphan")
+        for idx, k in enumerate(filter_keys):
+            self.cmb_filter.setItemText(idx, tr(k))
+        sort_keys = ("SortDefault", "SortName", "SortSizeDesc")
+        for idx, k in enumerate(sort_keys):
+            self.cmb_sort.setItemText(idx, tr(k))
+        if self._all_folder_chip is not None:
+            self._all_folder_chip.setText(tr("FolderAllChip", len(self._all_entries)))
+            self._all_folder_chip.setMinimumWidth(
+                self._all_folder_chip.fontMetrics().horizontalAdvance(self._all_folder_chip.text()) + 34
+            )
         self.folder_table.setHorizontalHeaderLabels(
             [tr("ColFolder"), tr("ColCheckedDel"), tr("ColKeep"), tr("ColSize"), tr("ColNotes")]
         )
@@ -817,7 +944,19 @@ class PreviewPanel(QWidget):
         if idx == 0:
             self._enqueue_visible_thumbs()
 
+    def _emit_select_scope(self, checked: bool) -> None:
+        if self._active_folder_filter is not None:
+            self.groupToggled.emit(self._active_folder_filter, checked)
+        else:
+            self.allToggled.emit(checked)
+
     def _clear_folder_chips(self) -> None:
+        if self._all_folder_chip is not None:
+            self.folder_strip_lay.removeWidget(self._all_folder_chip)
+            self._all_folder_chip.hide()
+            self._all_folder_chip.setParent(None)
+            self._all_folder_chip.deleteLater()
+            self._all_folder_chip = None
         for b in self._folder_chips:
             self.folder_strip_lay.removeWidget(b)
             b.hide()
@@ -830,9 +969,12 @@ class PreviewPanel(QWidget):
         self._preview_gen += 1
         self.thumb_pool.clear()
         self._last_thumb_click = None
+        self._active_folder_filter = None
         self._populating = True
         try:
             self._thumb_items_by_path.clear()
+            self._all_entries.clear()
+            self._all_rows_by_key.clear()
             self._thumb_specs.clear()
             self._thumb_requested_rows.clear()
             self._clear_folder_chips()
@@ -860,19 +1002,112 @@ class PreviewPanel(QWidget):
         self.folder_table.setMaximumHeight(exact_h)
         self.folder_table.setVisible(self.btn_toggle_folder_table.isChecked())
 
+    def _on_folder_chip_filter(self, group_key: str | None) -> None:
+        self._active_folder_filter = group_key
+        if self._all_folder_chip is not None:
+            self._all_folder_chip.setChecked(group_key is None)
+        for chip in self._folder_chips:
+            chip.setChecked(str(chip.property("group_key") or "") == group_key)
+        self._apply_filters_and_sort()
+
+    def _on_folder_chip_context_menu(self, chip: QPushButton, pos: QPoint) -> None:
+        gkey = str(chip.property("group_key") or "")
+        if not gkey:
+            return
+        menu = QMenu(chip)
+        act_chk = menu.addAction(self._tr("MenuCheckFolder"))
+        act_unchk = menu.addAction(self._tr("MenuUncheckFolder"))
+        chosen = menu.exec(chip.mapToGlobal(pos))
+        if chosen is act_chk:
+            self.groupToggled.emit(gkey, True)
+        elif chosen is act_unchk:
+            self.groupToggled.emit(gkey, False)
+
+    def _populate_item_table(self, entries: list[_ThumbEntry]) -> None:
+        prev = self._populating
+        self._populating = True
+        try:
+            self.item_table.setRowCount(0)
+            for row, ent in enumerate(entries):
+                it = self._all_rows_by_key.get(ent.key)
+                if it is None:
+                    continue
+                self.item_table.insertRow(row)
+                c0 = QTableWidgetItem(it.display_name)
+                if it.checkable:
+                    c0.setFlags(c0.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                    c0.setCheckState(Qt.CheckState.Checked if ent.checked else Qt.CheckState.Unchecked)
+                c0.setData(Qt.ItemDataRole.UserRole, it.key)
+                c0.setToolTip(it.tooltip)
+                self.item_table.setItem(row, 0, c0)
+                self.item_table.setItem(row, 1, QTableWidgetItem(it.size_text))
+                self.item_table.setItem(row, 2, QTableWidgetItem(it.rating_text))
+                self.item_table.setItem(row, 3, QTableWidgetItem(it.status_text))
+        finally:
+            self._populating = prev
+
+    def _apply_filters_and_sort(self) -> None:
+        if not self._all_entries:
+            self.thumb_list.set_entries([])
+            self._populate_item_table([])
+            return
+        fmode = str(self.cmb_filter.currentData() or "all")
+        smode = str(self.cmb_sort.currentData() or "default")
+        gfilter = self._active_folder_filter
+
+        visible: list[_ThumbEntry] = []
+        for ent in self._all_entries:
+            if gfilter is not None and ent.group_key != gfilter:
+                continue
+            if fmode == "checked" and not ent.checked:
+                continue
+            if fmode == "unchecked" and ent.checked:
+                continue
+            if fmode == "orphan" and not ent.is_orphan:
+                continue
+            visible.append(ent)
+
+        if smode == "name":
+            visible.sort(key=lambda e: e.display_name.lower())
+        elif smode == "size_desc":
+            visible.sort(key=lambda e: (-e.size_bytes, e.orig_index))
+        else:
+            visible.sort(key=lambda e: e.orig_index)
+
+        for idx, ent in enumerate(visible):
+            ent.index = idx
+
+        self.thumb_list.set_entries(visible)
+        self._populate_item_table(visible)
+        self._enqueue_visible_thumbs()
+
     def render(self, snapshot: PreviewSnapshot) -> None:
         self._reflow_timer.stop()
         self._preview_gen += 1
         self.thumb_pool.clear()
         self._last_thumb_click = None
+        self._active_folder_filter = None
         self._populating = True
         try:
             self._thumb_items_by_path.clear()
+            self._all_entries.clear()
+            self._all_rows_by_key.clear()
             self._thumb_specs.clear()
             self._thumb_requested_rows.clear()
             self._clear_folder_chips()
             self.folder_table.setRowCount(0)
             self.item_table.setRowCount(0)
+
+            if snapshot.groups:
+                all_chip = QPushButton(self._tr("FolderAllChip", len(snapshot.items)), self.folder_strip_host)
+                all_chip.setObjectName("FolderChip")
+                all_chip.setCheckable(True)
+                all_chip.setChecked(True)
+                all_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                all_chip.setMinimumWidth(all_chip.fontMetrics().horizontalAdvance(all_chip.text()) + 34)
+                all_chip.clicked.connect(lambda _c=False: self._on_folder_chip_filter(None))
+                self.folder_strip_lay.insertWidget(self.folder_strip_lay.count() - 1, all_chip)
+                self._all_folder_chip = all_chip
 
             for row, grp in enumerate(snapshot.groups):
                 self.folder_table.insertRow(row)
@@ -891,30 +1126,21 @@ class PreviewPanel(QWidget):
                     chip = QPushButton(f"{grp.name} ({grp.col_target})", self.folder_strip_host)
                     chip.setObjectName("FolderChip")
                     chip.setCheckable(True)
-                    chip.setChecked(grp.checked)
+                    chip.setChecked(False)
                     chip.setProperty("group_key", grp.key)
                     chip.setCursor(Qt.CursorShape.PointingHandCursor)
+                    chip.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
                     chip.setMinimumWidth(chip.fontMetrics().horizontalAdvance(chip.text()) + 34)
-                    chip.clicked.connect(lambda c=False, k=grp.key: self.groupToggled.emit(k, c))
+                    chip.clicked.connect(lambda _c=False, k=grp.key: self._on_folder_chip_filter(k))
+                    chip.customContextMenuRequested.connect(
+                        lambda pos, b=chip: self._on_folder_chip_context_menu(b, pos)
+                    )
                     self.folder_strip_lay.insertWidget(self.folder_strip_lay.count() - 1, chip)
                     self._folder_chips.append(chip)
 
             self._fit_folder_table_height(len(snapshot.groups))
 
-            entries: list[_ThumbEntry] = []
             for row, it in enumerate(snapshot.items):
-                self.item_table.insertRow(row)
-                c0 = QTableWidgetItem(it.display_name)
-                if it.checkable:
-                    c0.setFlags(c0.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-                    c0.setCheckState(Qt.CheckState.Checked if it.checked else Qt.CheckState.Unchecked)
-                c0.setData(Qt.ItemDataRole.UserRole, it.key)
-                c0.setToolTip(it.tooltip)
-                self.item_table.setItem(row, 0, c0)
-                self.item_table.setItem(row, 1, QTableWidgetItem(it.size_text))
-                self.item_table.setItem(row, 2, QTableWidgetItem(it.rating_text))
-                self.item_table.setItem(row, 3, QTableWidgetItem(it.status_text))
-
                 title = next((ln.strip() for ln in it.display_name.splitlines() if ln.strip()), it.display_name)
                 ent = _ThumbEntry(
                     index=row,
@@ -926,12 +1152,19 @@ class PreviewPanel(QWidget):
                     companion_images=it.companion_images,
                     checked=bool(it.checked),
                     checkable=bool(it.checkable),
+                    group_key=it.group_key,
+                    size_bytes=it.size_bytes,
+                    badge_text=it.badge_text,
+                    badge_kind=it.badge_kind,
+                    is_orphan=it.is_orphan,
+                    orig_index=row,
                 )
-                entries.append(ent)
+                self._all_entries.append(ent)
+                self._all_rows_by_key[it.key] = it
                 self._thumb_items_by_path[it.key] = ent
                 self._thumb_specs.append((it.primary_path, it.companion_images))
 
-            self.thumb_list.set_entries(entries)
+            self._apply_filters_and_sort()
             self.apply_summary(snapshot)
         finally:
             self._populating = False
@@ -953,11 +1186,16 @@ class PreviewPanel(QWidget):
             for chip in self._folder_chips:
                 g = grp_by_key.get(str(chip.property("group_key") or ""))
                 if g:
-                    chip.setChecked(g.checked)
                     chip.setText(f"{g.name} ({g.col_target})")
                     chip.setMinimumWidth(chip.fontMetrics().horizontalAdvance(chip.text()) + 34)
 
             by_key = {it.key: it for it in snapshot.items}
+            for k, it in by_key.items():
+                self._all_rows_by_key[k] = it
+                ent = self._thumb_items_by_path.get(k)
+                if ent is not None and it.checkable:
+                    ent.checked = bool(it.checked)
+
             for row in range(self.item_table.rowCount()):
                 c0 = self.item_table.item(row, 0)
                 if not c0:
@@ -965,11 +1203,8 @@ class PreviewPanel(QWidget):
                 k = str(c0.data(Qt.ItemDataRole.UserRole))
                 it = by_key.get(k)
                 if it and it.checkable:
-                    state = Qt.CheckState.Checked if it.checked else Qt.CheckState.Unchecked
-                    c0.setCheckState(state)
-                    ent = self._thumb_items_by_path.get(k)
-                    if ent is not None:
-                        ent.checked = bool(it.checked)
+                    c0.setCheckState(Qt.CheckState.Checked if it.checked else Qt.CheckState.Unchecked)
+
             self.thumb_list.viewport().update()
             self.apply_summary(snapshot)
         finally:
@@ -983,29 +1218,92 @@ class PreviewPanel(QWidget):
         else:
             self.warnings_label.hide()
 
-    def open_lightbox(self, info: LightboxInfo, tr: Callable[..., str], parent_styled: QWidget) -> None:
+    def _build_lightbox_payload(
+        self, info: LightboxInfo, max_size: int = 720
+    ) -> tuple[str, bytes]:
         try:
             st = info.path.stat()
             sz = logger.format_size(st.st_size)
             mtime = datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")
         except OSError:
             sz, mtime = "-", "-"
-        thumb = self.thumb_loader.load_thumbnail(info.path, companion_paths=info.companions, max_size=720)
-        meta = tr("LightboxMeta", str(info.path), sz, mtime, info.source_text or thumb.source, info.companions_text)
-        dlg = LightboxDialog(tr("LightboxTitle"), meta, thumb.image_bytes, parent=parent_styled)
+        thumb = self.thumb_loader.load_thumbnail(info.path, companion_paths=info.companions, max_size=max_size)
+        meta = self._tr("LightboxMeta", str(info.path), sz, mtime, info.source_text or thumb.source, info.companions_text)
+        return meta, thumb.image_bytes
+
+    def open_lightbox(
+        self,
+        info: LightboxInfo,
+        tr: Callable[..., str],
+        parent_styled: QWidget,
+        inspect_resolver: Callable[[str], LightboxInfo] | None = None,
+    ) -> None:
+        meta, img_bytes = self._build_lightbox_payload(info, max_size=720)
+        visible = list(self.thumb_list._entries)
+        cur_idx = 0
+        cur_checked = False
+        cur_checkable = False
+        target_key = str(info.path)
+        for i, ent in enumerate(visible):
+            if ent.key == target_key:
+                cur_idx = i
+                cur_checked = ent.checked
+                cur_checkable = ent.checkable
+                break
+
+        def _load_idx(idx: int, max_sz: int) -> tuple[str, bytes, bool, bool]:
+            ent = visible[idx]
+            resolved = inspect_resolver(ent.key) if inspect_resolver is not None else LightboxInfo(
+                ent.primary_path, ent.companion_images, "", "-"
+            )
+            m, b = self._build_lightbox_payload(resolved, max_size=max_sz)
+            return m, b, ent.checked, ent.checkable
+
+        def _toggle_idx(idx: int, new_state: bool) -> None:
+            ent = visible[idx]
+            if not ent.checkable:
+                return
+            ent.checked = new_state
+            self.thumb_list.repaint_entry(ent.index)
+            self.itemToggled.emit(ent.key, new_state)
+
+        dlg = LightboxDialog(
+            tr("LightboxTitle"),
+            meta,
+            img_bytes,
+            parent=parent_styled,
+            items_count=max(1, len(visible)),
+            current_index=cur_idx,
+            checked=cur_checked,
+            checkable=cur_checkable,
+            load_at_index=_load_idx if visible else None,
+            on_toggle_checked=_toggle_idx if visible else None,
+            labels={
+                "prev": tr("LightboxPrev"),
+                "next": tr("LightboxNext"),
+                "zoom_actual": tr("LightboxZoomActual"),
+                "zoom_fit": tr("LightboxZoomFit"),
+                "checked": tr("LightboxChecked"),
+                "unchecked": tr("LightboxUnchecked"),
+                "close": tr("LightboxClose"),
+                "pos": tr("LightboxPos"),
+            },
+        )
         dlg.exec()
 
     def _enqueue_visible_thumbs(self) -> None:
-        total = len(self._thumb_specs)
-        if total == 0 or self.preview_stack.currentIndex() != 0:
+        if not self._all_entries or self.preview_stack.currentIndex() != 0:
             return
         start, end = self.thumb_list.visible_entry_range()
-        for idx in range(start, end):
-            if idx not in self._thumb_requested_rows:
-                self._thumb_requested_rows.add(idx)
-                path, companions = self._thumb_specs[idx]
+        for vis_idx in range(start, end):
+            ent = self.thumb_list.entry(vis_idx)
+            if ent is None:
+                continue
+            orig_idx = ent.orig_index
+            if orig_idx not in self._thumb_requested_rows:
+                self._thumb_requested_rows.add(orig_idx)
                 task = ThumbTask(
-                    self._preview_gen, self.thumb_loader, path, companions, 360, self.thumb_signals
+                    self._preview_gen, self.thumb_loader, ent.primary_path, ent.companion_images, 360, self.thumb_signals
                 )
                 self.thumb_pool.start(task)
 

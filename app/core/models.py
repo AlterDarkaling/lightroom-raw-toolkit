@@ -35,6 +35,7 @@ class CleanupItem:
     acr_path: Path | None
     checked: bool = True
     star_rating: int = 0
+    is_orphan_raw: bool = False
 
 
 @dataclass
@@ -53,6 +54,8 @@ class CleanupGroup:
     checked_raw_only_count: int = 0
     has_no_xmp_zero_rated: bool = False
     checked: bool = True
+    checked_orphan_count: int = 0
+    is_pure_raw_folder: bool = False
 
 
 @dataclass
@@ -78,6 +81,10 @@ class CleanupPlan:
     checked_raw_only_count: int = 0
     checked_format_counts: dict[str, int] = field(default_factory=dict)
     no_xmp_zero_group_count: int = 0
+    include_orphan_raw: bool = False
+    checked_orphan_count: int = 0
+    kept_orphan_raw: int = 0
+    cleanup_mode: str = "trash"
 
 
 @dataclass

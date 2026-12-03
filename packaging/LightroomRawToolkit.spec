@@ -11,6 +11,8 @@ ROOT = Path(SPECPATH).resolve().parent
 datas = [(str(ROOT / "app" / "assets"), "app/assets")]
 if sys.platform == "win32" and (ROOT / "tools" / "exiftool.exe").is_file():
     datas.append((str(ROOT / "tools"), "tools"))
+elif sys.platform == "darwin" and (ROOT / "tools" / "exiftool").is_file():
+    datas.append((str(ROOT / "tools"), "tools"))
 
 # Ensure send2trash / PIL don't miss runtime resources if any
 datas += collect_data_files("send2trash")

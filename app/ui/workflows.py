@@ -33,6 +33,11 @@ class PreviewItemRow:
     companion_images: tuple[Path, ...]
     checkable: bool
     checked: bool
+    group_key: str = ""
+    size_bytes: int = 0
+    badge_text: str = ""
+    badge_kind: str = ""
+    is_orphan: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,6 +66,7 @@ class ScanContext:
     explicit_catalog: Path | None
     no_catalog: bool
     extra_raw_extensions: list[str] | None
+    pair_sibling_dirs: bool = False
 
 
 @dataclass(frozen=True)

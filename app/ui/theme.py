@@ -426,7 +426,7 @@ def build_theme_spec(theme_id: str = "auto", system_polarity: str | None = None)
 
 _QSS_TEMPLATE = Template("""
 * {
-    font-family: "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+    font-family: "Microsoft YaHei UI", "Segoe UI", "PingFang SC", sans-serif;
 }
 QMainWindow, QDialog {
     background-color: $bg_canvas;
@@ -482,13 +482,37 @@ QLabel#SwitchSub {
 }
 QLabel#StatBig {
     color: $text_primary;
-    font-size: 13.5px;
+    font-size: 14px;
     font-weight: 700;
 }
-QScrollArea#FolderScroll, QScrollArea#FolderScroll QWidget, QWidget#FolderStripHost,
-QScrollArea#SidebarScroll, QScrollArea#SidebarScroll QWidget, QWidget#SidebarScrollHost {
-    background-color: transparent;
+QScrollArea#FolderScroll, QWidget#FolderStripHost {
+    background-color: $bg_canvas;
     border: none;
+}
+QScrollArea#SidebarScroll, QWidget#SidebarScrollHost {
+    background-color: $bg_sidebar;
+    border: none;
+}
+QToolTip {
+    background-color: $bg_surface;
+    color: $text_primary;
+    border: 1px solid $hairline_strong;
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-size: 12px;
+}
+QToolButton#InfoTipBadge {
+    border-radius: 8px;
+    border: 1px solid $hairline_strong;
+    background-color: $bg_elevated;
+    color: $text_muted;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 0px;
+}
+QToolButton#InfoTipBadge:hover {
+    border-color: $accent;
+    color: $accent;
 }
 QFrame#FolderPill {
     background-color: $bg_surface;
@@ -521,7 +545,7 @@ QPushButton#PillMiniBtn:hover {
 QToolButton#StatusCapsule {
     border-radius: 13px;
     padding: 4px 12px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 600;
     border: 1px solid transparent;
     background-color: $bg_elevated;
@@ -724,45 +748,67 @@ QSpinBox::down-arrow {
     width: 9px;
     height: 9px;
 }
-QCalendarWidget {
+QFrame#DatePickerBtn {
+    background-color: $bg_canvas;
+    border: 1px solid $hairline;
+    border-radius: 7px;
+    min-height: 26px;
+}
+QFrame#DatePickerBtn:hover {
+    border-color: $hairline_strong;
+    background-color: $bg_elevated;
+}
+QFrame#CalendarPopup {
     background-color: $bg_surface;
     border: 1px solid $hairline_strong;
-    border-radius: 10px;
+    border-radius: 12px;
 }
-QCalendarWidget QWidget {
-    background-color: $bg_surface;
+QLabel#CalendarMonthTitle {
+    font-size: 13px;
+    font-weight: 700;
     color: $text_primary;
-    alternate-background-color: $bg_sidebar;
 }
-QCalendarWidget QWidget#qt_calendar_navigationbar {
-    background-color: $bg_sidebar;
-    border-bottom: 1px solid $hairline;
-    padding: 6px;
+QLabel#CalendarWeekday {
+    font-size: 11px;
+    font-weight: 600;
+    color: $text_muted;
 }
-QCalendarWidget QToolButton {
-    color: $text_primary;
+QToolButton#CalendarNavBtn {
     background-color: transparent;
     border: none;
-    border-radius: 6px;
-    padding: 4px 8px;
+    border-radius: 7px;
+    color: $text_muted;
+    font-size: 13px;
     font-weight: 600;
 }
-QCalendarWidget QToolButton:hover {
-    background-color: $accent_soft_bg;
-}
-QCalendarWidget QMenu {
-    background-color: $bg_surface;
+QToolButton#CalendarNavBtn:hover {
+    background-color: $bg_elevated;
     color: $text_primary;
-    border: 1px solid $hairline_strong;
 }
-QCalendarWidget QAbstractItemView {
-    background-color: $bg_surface;
+QPushButton#CalendarDayBtn {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
     color: $text_primary;
-    selection-background-color: $accent;
-    selection-color: $accent_fg;
-    outline: none;
-    border: none;
-    padding: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    padding: 0px;
+}
+QPushButton#CalendarDayBtn:hover {
+    background-color: $bg_elevated;
+}
+QPushButton#CalendarDayBtn[other_month="true"] {
+    color: $text_disabled;
+}
+QPushButton#CalendarDayBtn[today="true"] {
+    border: 1px solid $accent;
+    font-weight: 700;
+}
+QPushButton#CalendarDayBtn[selected="true"] {
+    background-color: $accent;
+    color: $accent_fg;
+    border-color: $accent;
+    font-weight: 700;
 }
 QComboBox::drop-down {
     subcontrol-origin: padding;
@@ -988,7 +1034,7 @@ QHeaderView::section {
     background-color: $bg_canvas;
     color: $text_muted;
     font-weight: 600;
-    font-size: 11.5px;
+    font-size: 12px;
     border: none;
     border-bottom: 1px solid $hairline;
     padding: 6px 8px;
@@ -1118,12 +1164,13 @@ def make_theme_swatch_icon(
     system_polarity: str | None = None,
     size: int = 13,
 ) -> QIcon:
-    """Create a crisp dual-tone circular swatch representing the complete theme."""
-    pm = QPixmap(size, size)
+    """Create a crisp 2x HiDPI dual-tone circular swatch representing the complete theme."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.setDevicePixelRatio(2.0)
     pm.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pm)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    rect = pm.rect().adjusted(1, 1, -1, -1)
+    rect = QRect(1, 1, size - 2, size - 2)
 
     if theme_id == "auto":
         painter.setPen(QPen(QColor("#8E8E98"), 1.0))

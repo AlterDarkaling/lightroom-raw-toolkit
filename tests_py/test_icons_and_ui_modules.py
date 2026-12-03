@@ -297,6 +297,125 @@ class TestIconsAndUiModules(unittest.TestCase):
             finally:
                 win.close()
 
+    def test_folder_chip_filter_sort_and_interactive_lightbox(self) -> None:
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtCore import QEvent
+        from app.ui.widgets import LightboxDialog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            d1 = root / "2026-01-01"
+            d2 = root / "2026-01-02"
+            d1.mkdir()
+            d2.mkdir()
+            p1, p2, p3 = d1 / "B.ARW", d1 / "A.ARW", d2 / "C.ARW"
+            p1.write_bytes(b"1" * 100)
+            p2.write_bytes(b"2" * 500)
+            p3.write_bytes(b"3" * 300)
+
+            it1 = CleanupItem(p1, str(d1), d1, "b", 100, ".arw", (), (), False, None, checked=True)
+            it2 = CleanupItem(p2, str(d1), d1, "a", 500, ".arw", (), (), True, None, checked=True, is_orphan_raw=True)
+            it3 = CleanupItem(p3, str(d2), d2, "c", 300, ".arw", (), (), False, None, checked=True)
+            g1 = CleanupGroup(str(d1), "2026-01-01", d1, 2, 1, 0, 0, 0, [it1, it2], 2, 600)
+            g2 = CleanupGroup(str(d2), "2026-01-02", d2, 1, 1, 0, 0, 0, [it3], 1, 300)
+            plan = CleanupPlan(
+                root, "< cutoff", False, False, [], [], False, True, [g1, g2], [it1, it2, it3],
+                0, 0, 0, 0, 3, 900, 0, 0, 1, {".arw": 3}, 0, include_orphan_raw=True, checked_orphan_count=1,
+            )
+
+            win = MainWindow(initial_root=root, initial_lang="en", no_config=True)
+            try:
+                win.set_clean_plan(plan)
+                self.assertEqual(win.preview_panel.thumb_list.count(), 3)
+                # Left-clicking folder chip filters view ONLY without changing checked_target_count
+                win.preview_panel._folder_chips[0].click()
+                self.assertEqual(win.preview_panel.thumb_list.count(), 2)
+                self.assertEqual(plan.checked_target_count, 3)
+
+                # Sort by size descending -> A.ARW (500B) first
+                idx_size = win.preview_panel.cmb_sort.findData("size_desc")
+                win.preview_panel.cmb_sort.setCurrentIndex(idx_size)
+                self.assertEqual(win.preview_panel.thumb_list.entry(0).display_name, "A.ARW")
+
+                # Filter orphan -> only A.ARW
+                idx_orph = win.preview_panel.cmb_filter.findData("orphan")
+                win.preview_panel.cmb_filter.setCurrentIndex(idx_orph)
+                self.assertEqual(win.preview_panel.thumb_list.count(), 1)
+
+                # Reset to All folders + All filter
+                win.preview_panel.cmb_filter.setCurrentIndex(0)
+                win.preview_panel._all_folder_chip.click()
+                self.assertEqual(win.preview_panel.thumb_list.count(), 3)
+
+                # Interactive LightboxDialog navigation + Space toggle + Z zoom
+                toggled: list[tuple[int, bool]] = []
+                dlg = LightboxDialog(
+                    "Inspect", "meta0", b"", parent=win,
+                    items_count=3, current_index=0, checked=True, checkable=True,
+                    load_at_index=lambda i, _m: (f"meta{i}", b"", True, True),
+                    on_toggle_checked=lambda i, c: toggled.append((i, c)),
+                )
+                dlg.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier))
+                self.assertEqual(dlg._cur_index, 1)
+                dlg.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier))
+                self.assertEqual(toggled, [(1, False)])
+                dlg.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Z, Qt.KeyboardModifier.NoModifier))
+                self.assertTrue(dlg._zoom_actual)
+                dlg.close()
+
+                # Gallery keyboard navigation (Right + Space toggles focused entry) & LogsDialog
+                from app.ui.widgets import LogsDialog
+                (root / "logs").mkdir(exist_ok=True)
+                (root / "logs" / "raw_cleanup_test.log").write_text("line1\nline2", encoding="utf-8")
+                ldlg = LogsDialog(root, lambda k, *a: i18n.t(k, "en", *a), parent=win)
+                self.assertEqual(ldlg.list_logs.count(), 1)
+                self.assertIn("line1", ldlg.txt_content.toPlainText())
+                ldlg.close()
+
+                win.preview_panel.thumb_list.keyPressEvent(
+                    QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier)
+                )
+                self.assertEqual(win.preview_panel.thumb_list._focused_idx, 1)
+                win.preview_panel.thumb_list.keyPressEvent(
+                    QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier)
+                )
+                self.assertEqual(plan.checked_target_count, 2)
+
+                # InfoTipBadge & HiDPI anti-ghosting guards
+                self.assertIsNone(win.dock.graphicsEffect())
+                self.assertFalse(win.clean_tab._sw_include_orphan.info_badge.isHidden())
+                self.assertTrue(bool(win.clean_tab._sw_include_orphan.info_badge.toolTip()))
+                self.assertTrue(bool(win.sync_tab.info_sync_sidecar.toolTip()))
+                self.assertTrue(bool(win.advanced_drawer._sw_pair_siblings.info_badge.toolTip()))
+
+                # Clicking info badge must NOT toggle its parent SwitchRow's switch
+                sw_before = win.clean_tab.chk_clean_include_orphan.isChecked()
+                win.clean_tab._sw_include_orphan.info_badge.click()
+                self.assertEqual(win.clean_tab.chk_clean_include_orphan.isChecked(), sw_before)
+
+                # Live scan progress updates status_label cleanly
+                win._on_worker_progress(12, 100)
+                self.assertIn("12", win.status_label.text())
+                self.assertIn("100", win.status_label.text())
+
+                # ModernDatePicker + ModernCalendarPopup replace legacy QDateEdit cleanly
+                from app.ui.widgets import ModernDatePicker
+                picker = win.clean_tab.date_clean_cutoff
+                self.assertIsInstance(picker, ModernDatePicker)
+                self.assertEqual(picker._lbl_date.text(), picker.date().toString("yyyy-MM-dd"))
+                picker.setDate(QDate(2026, 11, 3))
+                pop = picker._ensure_popup()
+                self.assertEqual(len(pop._day_buttons), 42)
+                self.assertEqual(pop._wk_labels[0].text(), "Mo")
+                pop._shift_month(-1)
+                self.assertIn("Oct 2026", pop.lbl_month.text())
+                pop.txt_quick_date.setText("2025-08-15")
+                pop._on_quick_enter()
+                self.assertEqual(picker.date(), QDate(2025, 8, 15))
+                pop.close()
+            finally:
+                win.close()
+
 
 if __name__ == "__main__":
     unittest.main()

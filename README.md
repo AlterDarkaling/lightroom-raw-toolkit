@@ -44,7 +44,7 @@ Features Modern Darkroom themes (Auto system Light/Dark, Pure Mono B/W & 5 accen
 1. **Download & Run (Zero setup)**:
    - Grab the latest build from [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases):
      - **Windows**: `LightroomRawToolkit-win-x64.zip` — extract and double-click **`LightroomRawToolkit.exe`** (ExifTool bundled!)
-     - **macOS**: `LightroomRawToolkit-macos-*.dmg` — drag **`LightroomRawToolkit.app`** to Applications (install ExifTool via `brew install exiftool` if needed)
+     - **macOS**: `LightroomRawToolkit-macos-*.dmg` — drag **`LightroomRawToolkit.app`** to Applications (ExifTool bundled; or `brew install exiftool` if running from source)
 2. **Or run from source**:
    ```bash
    pip install -r requirements-gui.txt

@@ -37,6 +37,7 @@ class HeaderBar(QFrame):
     installExifRequested = Signal()
     themeChanged = Signal(str)
     languageToggleRequested = Signal()
+    logsRequested = Signal()
 
     def __init__(
         self,
@@ -237,6 +238,9 @@ class HeaderBar(QFrame):
         else:
             act_et = self._env_menu.addAction(f"● {self._tr('BtnInstallExif')}")
             act_et.triggered.connect(self.installExifRequested.emit)
+        self._env_menu.addSeparator()
+        act_logs = self._env_menu.addAction(self._tr("MenuViewLogs"))
+        act_logs.triggered.connect(self.logsRequested.emit)
 
         tip_lines = [a.text() for a in self._env_menu.actions() if not a.isSeparator()]
         self.btn_env_capsule.setToolTip("\n".join(tip_lines))

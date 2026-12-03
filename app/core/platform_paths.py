@@ -112,3 +112,51 @@ def get_windows_drive_maps() -> tuple[dict[str, str], dict[str, str]]:
     except Exception:
         pass
     return guid_to_drive, serial_to_drive
+
+
+RAW_SUBDIR_NAMES: frozenset[str] = frozenset({
+    "raw", "raws", "arw", "cr2", "cr3", "nef", "nrw", "raf", "dng", "orf", "rw2", "pef", "srw"
+})
+IMG_SUBDIR_NAMES: frozenset[str] = frozenset({
+    "jpg", "jpeg", "jpgs", "jpegs", "heif", "hif", "heic", "export", "exports", "out", "selects"
+})
+
+
+def find_sibling_dirs(cur_dir: Path, target_kind: str) -> list[Path]:
+    """Locate sibling RAW/ or JPG/ folders under the same parent directory."""
+    parent = cur_dir.parent
+    if not parent.is_dir():
+        return []
+    cur_l = cur_dir.name.lower()
+    if target_kind == "img":
+        if cur_l not in RAW_SUBDIR_NAMES:
+            return []
+        wanted = IMG_SUBDIR_NAMES
+    elif target_kind == "raw":
+        if cur_l not in IMG_SUBDIR_NAMES:
+            return []
+        wanted = RAW_SUBDIR_NAMES
+    else:
+        return []
+    try:
+        return sorted(
+            (d for d in parent.iterdir() if d.is_dir() and d.name.lower() in wanted),
+            key=lambda p: p.name.lower(),
+        )
+    except OSError:
+        return []
+
+
+def is_network_or_unc_path(path: Path) -> bool:
+    """Return True if path resides on a UNC share or network drive where Recycle Bin is unreliable."""
+    s = str(path)
+    if s.startswith("\\\\") or s.startswith("//"):
+        return True
+    if sys.platform == "win32":
+        drive, _ = os.path.splitdrive(s)
+        if drive and len(drive) == 2 and drive[1] == ":":
+            try:
+                return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4  # DRIVE_REMOTE
+            except Exception:
+                return False
+    return False

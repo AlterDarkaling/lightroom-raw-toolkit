@@ -30,6 +30,9 @@ class TestExifBridge(unittest.TestCase):
         self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"FileType": "XMP", "XMP:PickLabel": 1}), 0)
         self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"XMP:Rating": 5}), -1)
         self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"FileType": "JPEG", "Error": "Bad"}), -1)
+        self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"FileType": "ARW", "XMP:Label": "Red"}, protect_color_labels=False), 0)
+        self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"FileType": "ARW", "XMP:Label": "Red"}, protect_color_labels=True), 1)
+        self.assertEqual(exif_bridge.parse_exiftool_rating_obj({"FileType": "ARW", "XMP:Label": "None"}, protect_color_labels=True), 0)
 
     def test_sidecar_ownership_guards(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
