@@ -107,6 +107,49 @@ class TestExifBridge(unittest.TestCase):
                  mock.patch.object(sys, "executable", str(root / "App.exe")):
                 self.assertEqual(exif_bridge.resolve_exiftool_path(root / "app_data"), bundled_et)
 
+    def test_protect_edited_xmp_and_write_raw_xmp_rating(self) -> None:
+        self.assertEqual(
+            exif_bridge.parse_exiftool_rating_obj(
+                {"File:FileType": "XMP", "XMP-crs:HasSettings": True},
+                protect_edited_xmp=False,
+            ),
+            0,
+        )
+        self.assertEqual(
+            exif_bridge.parse_exiftool_rating_obj(
+                {"File:FileType": "XMP", "XMP-crs:HasCrop": "True"},
+                protect_edited_xmp=True,
+            ),
+            1,
+        )
+
+        proj_root = config.resolve_project_root()
+        et = exif_bridge.resolve_exiftool_path(proj_root)
+        assert et is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw1 = root / "SHOT_01.ARW"
+            raw1.write_bytes(b"raw")
+            written_xmp = exif_bridge.write_raw_xmp_rating(raw1, 4, exiftool_path=et)
+            self.assertEqual(written_xmp.name, "SHOT_01.xmp")
+            self.assertEqual(exif_bridge.get_file_rating_map([written_xmp], et)[written_xmp], 4)
+
+            # Update existing RAW XMP back to 2 stars
+            exif_bridge.write_raw_xmp_rating(raw1, 2, exiftool_path=et)
+            self.assertEqual(exif_bridge.get_file_rating_map([written_xmp], et)[written_xmp], 2)
+
+            # If <stem>.xmp already belongs to JPG, write <raw>.xmp instead of clobbering JPG's XMP
+            raw2 = root / "SHOT_02.ARW"
+            jpg2 = root / "SHOT_02.JPG"
+            raw2.write_bytes(b"raw")
+            _make_valid_jpg(jpg2)
+            jpg_xmp = root / "SHOT_02.xmp"
+            exif_bridge.write_xmp_sidecar(jpg_xmp, 5, jpg2.name, False, et)
+            safe_raw_xmp = exif_bridge.write_raw_xmp_rating(raw2, 3, exiftool_path=et)
+            self.assertEqual(safe_raw_xmp.name, "SHOT_02.ARW.xmp")
+            self.assertEqual(exif_bridge.get_file_rating_map([jpg_xmp], et)[jpg_xmp], 5)
+            self.assertEqual(exif_bridge.get_file_rating_map([safe_raw_xmp], et)[safe_raw_xmp], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

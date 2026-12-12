@@ -175,7 +175,11 @@ def _percent_to_stars(pct: int) -> int:
     return 0
 
 
-def parse_exiftool_rating_obj(obj: dict | None, protect_color_labels: bool = False) -> int:
+def parse_exiftool_rating_obj(
+    obj: dict | None,
+    protect_color_labels: bool = False,
+    protect_edited_xmp: bool = False,
+) -> int:
     """Extract normalized star rating (1..5), 0 unrated, or -1 if unreadable/error."""
     if not isinstance(obj, dict):
         return -1
@@ -192,6 +196,13 @@ def parse_exiftool_rating_obj(obj: dict | None, protect_color_labels: bool = Fal
                 for v in vals:
                     s = str(v).strip().lower() if v is not None else ""
                     if s and s not in ("none", "0", "no label"):
+                        best = max(best, 1)
+            continue
+        if re.search(r"(^|:)(HasSettings|HasCrop)$", key, re.IGNORECASE):
+            if protect_edited_xmp:
+                vals = val if isinstance(val, list) else [val]
+                for v in vals:
+                    if v is True or str(v).strip().lower() in ("true", "yes", "1"):
                         best = max(best, 1)
             continue
         if not re.search(r"(^|:)(Rating|StarRating|RatingPercent|Pick|PickLabel)$", key):
@@ -228,6 +239,7 @@ def get_file_rating_map(
     progress_cb: Callable[[int, int], None] | None = None,
     cancel_flag: Callable[[], bool] | None = None,
     protect_color_labels: bool = False,
+    protect_edited_xmp: bool = False,
 ) -> dict[Path, int]:
     """Read star/pick/label ratings for files using ExifTool -fast -json batches."""
     result: dict[Path, int] = {}
@@ -268,6 +280,8 @@ def get_file_rating_map(
                     "-Pick",
                     "-PickLabel",
                     "-Label",
+                    "-HasSettings",
+                    "-HasCrop",
                     "-@",
                     str(arg_file),
                 ],
@@ -294,7 +308,11 @@ def get_file_rating_map(
             if not count_ok:
                 result[fp] = -1
             else:
-                result[fp] = parse_exiftool_rating_obj(parsed[idx], protect_color_labels=protect_color_labels)  # type: ignore[index]
+                result[fp] = parse_exiftool_rating_obj(
+                    parsed[idx],  # type: ignore[index]
+                    protect_color_labels=protect_color_labels,
+                    protect_edited_xmp=protect_edited_xmp,
+                )
 
     return result
 
@@ -532,3 +550,83 @@ def write_xmp_sidecar(
         "</x:xmpmeta>\n"
     )
     xmp_path.write_text(xml, encoding="utf-8")
+
+
+def write_raw_xmp_rating(
+    raw_path: Path,
+    rating: int,
+    exiftool_path: Path | None = None,
+) -> Path:
+    """Create or update RAW-owned .xmp sidecar rating (0..5) without altering RAW bytes."""
+    r = max(0, min(5, int(rating)))
+    folder_files_lower: dict[str, Path] = {}
+    try:
+        for p in raw_path.parent.iterdir():
+            if p.is_file():
+                folder_files_lower[p.name.lower()] = p
+    except OSError:
+        pass
+
+    stem_xmp = folder_files_lower.get(f"{raw_path.stem.lower()}.xmp") or raw_path.with_suffix(".xmp")
+    raw_ext_xmp = folder_files_lower.get(f"{raw_path.name.lower()}.xmp") or raw_path.with_name(f"{raw_path.name}.xmp")
+
+    target_xmp = stem_xmp
+    if stem_xmp.is_file():
+        owns = sidecar_belongs_to_raw(stem_xmp, raw_path, folder_files_lower)
+        if owns is False:
+            target_xmp = raw_ext_xmp
+
+    if target_xmp.is_file():
+        if exiftool_path is not None and exiftool_path.is_file():
+            proc = subprocess.run(
+                [
+                    str(exiftool_path),
+                    "-P",
+                    "-overwrite_original",
+                    "-charset",
+                    "filename=UTF8",
+                    f"-XMP:Rating={r}",
+                    str(target_xmp),
+                ],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                **subprocess_no_window_kwargs(),
+            )
+            if proc.returncode == 0:
+                return target_xmp
+            raise RuntimeError((proc.stderr or proc.stdout or f"exit={proc.returncode}").strip())
+        # Regex update fallback when ExifTool isn't provided
+        txt = target_xmp.read_text(encoding="utf-8", errors="replace")
+        if re.search(r'xmp:Rating="[^"]*"', txt):
+            txt = re.sub(r'xmp:Rating="[^"]*"', f'xmp:Rating="{r}"', txt)
+        elif re.search(r"<xmp:Rating>\s*[^<]*\s*</xmp:Rating>", txt):
+            txt = re.sub(r"<xmp:Rating>\s*[^<]*\s*</xmp:Rating>", f"<xmp:Rating>{r}</xmp:Rating>", txt)
+        else:
+            txt = re.sub(r"(<rdf:Description\b[^>]*)(/?>)", rf'\1 xmp:Rating="{r}"\2', txt, count=1)
+        target_xmp.write_text(txt, encoding="utf-8")
+        return target_xmp
+
+    ext_l = raw_path.suffix.lower()
+    ext_bare = ext_l.lstrip(".").upper() or "RAW"
+    mimes = RAW_MIME_TYPES.get(ext_l, ())
+    mime = mimes[0] if mimes else f"image/x-{ext_bare.lower()}"
+    esc_name = xml_escape(raw_path.name, {'"': "&quot;"})
+    xml = (
+        '<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="Adobe XMP Core 7.0">\n'
+        ' <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n'
+        '  <rdf:Description rdf:about=""\n'
+        '    xmlns:xmp="http://ns.adobe.com/xap/1.0/"\n'
+        '    xmlns:aux="http://ns.adobe.com/exif/1.0/aux/"\n'
+        '    xmlns:dc="http://purl.org/dc/elements/1.1/"\n'
+        '    xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/"\n'
+        f'   dc:format="{mime}"\n'
+        f'   aux:SidecarForExtension="{ext_bare}"\n'
+        f'   crs:RawFileName="{esc_name}"\n'
+        f'   xmp:Rating="{r}"/>\n'
+        " </rdf:RDF>\n"
+        "</x:xmpmeta>\n"
+    )
+    target_xmp.write_text(xml, encoding="utf-8")
+    return target_xmp

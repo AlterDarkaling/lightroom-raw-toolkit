@@ -317,6 +317,42 @@ class TestPlannerClean(unittest.TestCase):
             )
             self.assertEqual(p_rescan.items, [])
 
+    def test_protect_edited_xmp_and_apply_star_rating(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            day = root / "2026-03-10"
+            day.mkdir()
+            r_edit = day / "EDITED.ARW"
+            r_plain = day / "PLAIN.ARW"
+            for stem in ("EDITED", "PLAIN"):
+                _make_jpg(day / f"{stem}.ARW")
+                _make_jpg(day / f"{stem}.JPG")
+            (day / "EDITED.xmp").write_text(
+                '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+                '<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" '
+                'xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" crs:RawFileName="EDITED.ARW" '
+                'crs:HasSettings="True" xmp:Rating="0"/></rdf:RDF></x:xmpmeta>\n',
+                encoding="utf-8",
+            )
+
+            p_off = planner_clean.scan_cleanup_plan(
+                root_path=root, exiftool_path=self.et, before_date=date(2026, 4, 1),
+                protect_edited_xmp=False, no_catalog=True,
+            )
+            self.assertEqual({it.raw_path.name for it in p_off.items}, {"EDITED.ARW", "PLAIN.ARW"})
+
+            p_on = planner_clean.scan_cleanup_plan(
+                root_path=root, exiftool_path=self.et, before_date=date(2026, 4, 1),
+                protect_edited_xmp=True, no_catalog=True,
+            )
+            self.assertEqual([it.raw_path for it in p_on.items], [r_plain.resolve()])
+            self.assertEqual(p_on.kept_rated, 1)
+
+            planner_clean.apply_item_star_rating(p_on, r_plain, 4)
+            self.assertEqual(p_on.items[0].star_rating, 4)
+            self.assertFalse(p_on.items[0].checked)
+            self.assertEqual(p_on.checked_target_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

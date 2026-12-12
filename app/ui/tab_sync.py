@@ -253,6 +253,7 @@ class SyncTab(WorkflowTab):
                 size_bytes=it.size_bytes,
                 badge_text=(f"★{it.target_rating}" if it.existing_rating == 0 else f"{it.existing_rating}→★{it.target_rating}"),
                 badge_kind="star",
+                star_rating=it.target_rating,
             )
             for it in plan.items
         ]

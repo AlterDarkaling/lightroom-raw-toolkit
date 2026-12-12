@@ -413,6 +413,62 @@ class TestIconsAndUiModules(unittest.TestCase):
                 pop._on_quick_enter()
                 self.assertEqual(picker.date(), QDate(2025, 8, 15))
                 pop.close()
+
+                # v1.6.0 Search filter, star filter, gallery 0-5 XMP rating hotkey, and Lightbox Compare/EXIF
+                win.preview_panel.txt_search.setText("B.ARW")
+                self.assertEqual(win.preview_panel.thumb_list.count(), 1)
+                self.assertEqual(win.preview_panel.thumb_list.entry(0).display_name, "B.ARW")
+                win.preview_panel.txt_search.clear()
+                self.assertEqual(win.preview_panel.thumb_list.count(), 3)
+
+                win.preview_panel.cmb_sort.setCurrentIndex(0)
+                with mock.patch("app.core.exif_bridge.write_raw_xmp_rating", return_value=d1 / "B.xmp") as m_wr:
+                    win.preview_panel.thumb_list._set_focused_idx(0)
+                    win.preview_panel.thumb_list.keyPressEvent(
+                        QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_5, Qt.KeyboardModifier.NoModifier)
+                    )
+                    m_wr.assert_called_once()
+                self.assertEqual(it1.star_rating, 5)
+                self.assertFalse(it1.checked)
+                self.assertEqual(win.preview_panel.thumb_list.entry(0).badge_text, "★5")
+
+                idx_rated = win.preview_panel.cmb_filter.findData("rated")
+                win.preview_panel.cmb_filter.setCurrentIndex(idx_rated)
+                self.assertEqual(win.preview_panel.thumb_list.count(), 1)
+                win.preview_panel.cmb_filter.setCurrentIndex(0)
+
+                # Lightbox A/B compare (C), pin (P), EXIF bar (I), and star rating buttons
+                dlg2 = LightboxDialog(
+                    "Inspect", "meta0", b"", parent=win,
+                    items_count=2, current_index=0, checked=True, checkable=True, initial_rating=0,
+                    load_at_index=lambda i, _m: (f"meta{i}", b"", True, True),
+                    load_exif_at_index=lambda i: f"1/500s · f/2 · ISO 100 · #{i}",
+                    on_rate_star=lambda _i, _r: True,
+                )
+                dlg2.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_C, Qt.KeyboardModifier.NoModifier))
+                self.assertTrue(dlg2._compare_mode)
+                self.assertEqual(dlg2._cur_index, 1)
+                dlg2.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_P, Qt.KeyboardModifier.NoModifier))
+                self.assertEqual(dlg2._compare_a_index, 1)
+                dlg2.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_4, Qt.KeyboardModifier.NoModifier))
+                self.assertEqual(dlg2._cur_rating, 4)
+                dlg2.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_I, Qt.KeyboardModifier.NoModifier))
+                self.assertFalse(dlg2._exif_visible)
+                # Key_Up / Key_Down & pane eventFilter navigate reliably without focus theft
+                self.assertEqual(dlg2.btn_zoom.focusPolicy(), Qt.FocusPolicy.NoFocus)
+                self.assertTrue(dlg2.eventFilter(dlg2._pane_b, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Up, Qt.KeyboardModifier.NoModifier)))
+                self.assertEqual(dlg2._cur_index, 0)
+                self.assertTrue(dlg2.eventFilter(dlg2._pane_b, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Down, Qt.KeyboardModifier.NoModifier)))
+                self.assertEqual(dlg2._cur_index, 1)
+                dlg2.close()
+
+                # Filename timestamps populated beside filename in entries and detail list column 1
+                self.assertTrue(bool(win.preview_panel.thumb_list.entry(0).time_text))
+                self.assertEqual(win.preview_panel.item_table.item(0, 1).text(), win.preview_panel.thumb_list.entry(0).time_text)
+
+                # Edited-XMP protection toggle in CleanTab
+                self.assertFalse(win.clean_tab._sw_edited_xmp.info_badge.isHidden())
+                self.assertTrue(win.clean_tab.chk_clean_edited_xmp.isChecked())
             finally:
                 win.close()
 

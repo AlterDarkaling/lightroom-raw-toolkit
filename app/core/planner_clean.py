@@ -148,6 +148,18 @@ def set_item_checked(plan: CleanupPlan, raw_path: Path, checked: bool) -> Cleanu
     return recalculate_cleanup_plan(plan)
 
 
+def apply_item_star_rating(plan: CleanupPlan, raw_path: Path, rating: int) -> CleanupPlan:
+    """Update live item star rating after user grades it and protect >=1-star items from cleanup."""
+    r = max(0, min(5, int(rating)))
+    for it in plan.items:
+        if _same_path(it.raw_path, raw_path):
+            it.star_rating = r
+            if r >= 1:
+                it.checked = False
+            break
+    return recalculate_cleanup_plan(plan)
+
+
 def scan_cleanup_plan(
     root_path: Path,
     exiftool_path: Path,
@@ -157,6 +169,7 @@ def scan_cleanup_plan(
     delete_raw_only: bool = False,
     include_orphan_raw: bool = False,
     protect_color_labels: bool = False,
+    protect_edited_xmp: bool = False,
     pair_sibling_dirs: bool = False,
     cleanup_mode: str = "trash",
     raw_extensions: list[str] | None = None,
@@ -395,6 +408,7 @@ def scan_cleanup_plan(
             progress_cb=progress_cb,
             cancel_flag=cancel_flag,
             protect_color_labels=protect_color_labels,
+            protect_edited_xmp=protect_edited_xmp,
         )
         for fp, owner_raw in zip(files_to_scan, owners):
             r = et_map.get(fp, -1)

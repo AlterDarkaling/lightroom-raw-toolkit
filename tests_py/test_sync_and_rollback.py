@@ -220,6 +220,68 @@ class TestSyncAndRollback(unittest.TestCase):
             self.assertIn('SidecarForExtension="HIF"', xmp_txt)
             self.assertIn('xmp:Rating="4"', xmp_txt)
 
+    def test_staging_batch_restore_collision_and_purge(self) -> None:
+        from datetime import date
+        from app.core import planner_clean
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            proj = root / "repo"
+            photos = root / "Photos"
+            day = photos / "2026-02-10"
+            day.mkdir(parents=True)
+            proj.mkdir()
+
+            r1, r2 = day / "K1.ARW", day / "K2.ARW"
+            j1, j2 = day / "K1.JPG", day / "K2.JPG"
+            for p in (r1, r2, j1, j2):
+                _make_jpg(p)
+            r1_hash = _sha256(r1)
+
+            cplan = planner_clean.scan_cleanup_plan(
+                root_path=photos, exiftool_path=self.et, before_date=date(2026, 3, 1),
+                cleanup_mode="staging", no_catalog=True,
+            )
+            ok_cnt, fails, _ = planner_clean.execute_cleanup_plan(cplan, project_root=proj)
+            self.assertEqual((ok_cnt, fails), (2, []))
+            self.assertFalse(r1.exists())
+            self.assertFalse(r2.exists())
+
+            batches = planner_rollback.discover_all_batches(proj, photos)
+            self.assertEqual(len(batches), 1)
+            self.assertEqual(batches[0]["kind"], "staging")
+            bdir = Path(batches[0]["backup_dir"])
+
+            # Restore only K1 via item checkbox; leave K2 in staging
+            rb_plan = planner_rollback.plan_rollback(bdir)
+            self.assertEqual(rb_plan.kind, "staging")
+            for ent in rb_plan.entries:
+                if ent.target_path.name == "K2.ARW":
+                    ent.checked = False
+            restored, rb_fails = planner_rollback.execute_rollback(rb_plan)
+            self.assertEqual((restored, rb_fails), (1, []))
+            self.assertTrue(r1.is_file())
+            self.assertEqual(_sha256(r1), r1_hash)
+            self.assertFalse(r2.exists())
+
+            # Re-plan remaining staging batch -> verify collision skip then purge batch safely
+            r2.write_bytes(b"newer-do-not-clobber")
+            rb_rem = planner_rollback.plan_rollback(bdir)
+            self.assertEqual(len(rb_rem.entries), 1)
+            restored2, rb_fails2 = planner_rollback.execute_rollback(rb_rem)
+            self.assertEqual(restored2, 0)
+            self.assertEqual(len(rb_fails2), 1)
+            self.assertEqual(r2.read_bytes(), b"newer-do-not-clobber")
+
+            rb_purge = planner_rollback.plan_rollback(bdir, action_mode="purge")
+            trashed: list[str] = []
+            purged_cnt, p_fails = planner_rollback.execute_rollback(
+                rb_purge,
+                trash_backup_fn=lambda p: (trashed.append(p), shutil.rmtree(p)) and None,
+            )
+            self.assertEqual((purged_cnt, p_fails), (1, []))
+            self.assertFalse(bdir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

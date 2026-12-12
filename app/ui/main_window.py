@@ -179,6 +179,7 @@ class MainWindow(QMainWindow):
             lambda c: self._apply_check_change(self._current_tab().set_all_checked(c))
         )
         self.preview_panel.inspectRequested.connect(self._on_inspect_requested)
+        self.preview_panel.itemRated.connect(self._apply_star_rating)
         canvas_lay.addWidget(self.preview_panel, stretch=1)
 
         dock = QFrame(canvas)
@@ -303,7 +304,7 @@ class MainWindow(QMainWindow):
         if self._closing:
             return
         self._refresh_env_and_dbs()
-        self.rollback_tab.refresh_backup_list(self.project_root)
+        self.rollback_tab.refresh_backup_list(self.project_root, self.photo_root)
 
     def _refresh_env_and_dbs(self) -> None:
         self.exiftool_path = exif_bridge.resolve_exiftool_path(self.project_root)
@@ -323,6 +324,7 @@ class MainWindow(QMainWindow):
             config.save_local_config(self.project_root, str(self.photo_root), self.lang)
         for tab in self._tabs:
             tab.mark_stale()
+        self.rollback_tab.refresh_backup_list(self.project_root, new_root)
         self._refresh_env_and_dbs()
 
     def _mark_catalog_tabs_stale(self) -> None:
@@ -337,7 +339,7 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, _idx: int) -> None:
         tab = self._current_tab()
-        tab.on_activated(self.project_root)
+        tab.on_activated(self.project_root, self.photo_root)
         self._render_tab_preview(tab)
 
     def _install_exiftool(self) -> None:
@@ -405,12 +407,20 @@ class MainWindow(QMainWindow):
         self.exec_btn.setText(snap.exec_button_text)
         self._update_lock_and_exec_state()
 
+    def _apply_star_rating(self, key: str, stars: int) -> int | None:
+        res = self._current_tab().rate_item(key, stars, self.exiftool_path)
+        if res is not None:
+            self._apply_check_change(True)
+            self.status_label.setText(self._tr("StatusRatedItem", Path(key).name, res))
+        return res
+
     def _on_inspect_requested(self, key: str) -> None:
         if not key:
             return
         tab = self._current_tab()
         info = tab.inspect_item(key)
-        self.preview_panel.open_lightbox(info, self._tr, self, inspect_resolver=tab.inspect_item)
+        rate_fn = self._apply_star_rating if tab is self.clean_tab else None
+        self.preview_panel.open_lightbox(info, self._tr, self, inspect_resolver=tab.inspect_item, rate_handler=rate_fn)
 
     def _on_scan_clicked(self) -> None:
         tab = self._current_tab()
@@ -443,21 +453,15 @@ class MainWindow(QMainWindow):
         req = tab.build_execute_request(ExecContext(self.project_root, self.exiftool_path), self._tr)
         if req is None:
             return
-        ans = QMessageBox.question(
-            self,
-            self._tr("ConfirmTitle"),
-            req.confirm_body,
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
-        if ans != QMessageBox.StandardButton.Yes:
+        btns = QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel
+        if QMessageBox.question(self, self._tr("ConfirmTitle"), req.confirm_body, btns, QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Yes:
             return
 
         def _done(res) -> None:
             self.status_label.setText(req.format_done_status(res, self._tr))
             tab.stale = True
             if req.refresh_backups_after:
-                self.rollback_tab.refresh_backup_list(self.project_root)
+                self.rollback_tab.refresh_backup_list(self.project_root, self.photo_root)
             self._update_lock_and_exec_state()
 
         self._run_worker(req.job_fn, _done)
@@ -491,8 +495,7 @@ class MainWindow(QMainWindow):
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.hide()
         self.progress_bar.hide()
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
+        self.progress_bar.setRange(0, 100); self.progress_bar.setValue(0)
         self._update_lock_and_exec_state()
 
     def _on_worker_success(self, res, on_done) -> None:

@@ -36,6 +36,7 @@ class CleanupItem:
     checked: bool = True
     star_rating: int = 0
     is_orphan_raw: bool = False
+    has_edit_settings: bool = False
 
 
 @dataclass
@@ -141,6 +142,7 @@ class RollbackEntry:
     relative_path: str
     target_path: Path
     size_bytes: int
+    checked: bool = True
 
 
 @dataclass
@@ -149,13 +151,15 @@ class RollbackPlan:
     target_root: Path
     entries: list[RollbackEntry]
     total_bytes: int
+    kind: str = "jpg_backup"
+    action_mode: str = "restore"
 
 
 @dataclass
 class ThumbnailResult:
     ok: bool
     path: Path
-    source: str  # 'companion', 'direct', 'exiftool', 'none'
+    source: str  # 'companion', 'direct', 'raw_native', 'exiftool', 'cache', 'none'
     image_bytes: bytes = b""
     width: int = 0
     height: int = 0

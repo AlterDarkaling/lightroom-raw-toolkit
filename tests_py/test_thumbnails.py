@@ -1,4 +1,6 @@
 import io
+import os
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -7,7 +9,7 @@ from unittest import mock
 
 from PIL import Image
 
-from app.core import config, exif_bridge, thumbnails
+from app.core import config, exif_bridge, raw_preview, thumbnails
 
 
 def _make_rotated_jpg(path: Path, width: int = 400, height: int = 200) -> None:
@@ -105,6 +107,65 @@ class TestThumbnails(unittest.TestCase):
                 self.assertEqual(r1.source, "none")
                 self.assertFalse(r2.ok)
                 self.assertEqual(r2.source, "none")
+            finally:
+                loader.cleanup()
+
+    def test_native_tiff_raw_preview_exif_and_bounded_lru_prune(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Build a realistic >16 KB JPEG payload with EXIF tags, wrapped inside a minimal TIFF/ARW IFD0 container
+            jbuf = io.BytesIO()
+            ex = Image.Exif()
+            ex[0x0110] = "ILCE-TEST"
+            ex[0x0112] = 6  # Rotate 90 CW -> portrait after transpose
+            img = Image.new("RGB", (640, 400), color=(45, 110, 190))
+            # Add gentle noise variation so JPEG payload exceeds 4 KB reliably
+            px = img.load()
+            for y in range(0, 400, 4):
+                for x in range(0, 640, 4):
+                    px[x, y] = ((x * 7) % 255, (y * 5) % 255, ((x + y) * 3) % 255)
+            img.save(jbuf, format="JPEG", quality=92, exif=ex.tobytes())
+            jpeg_bytes = jbuf.getvalue()
+
+            ifd_offset = 8
+            # 3 entries: Orientation (0x0112), JPEGInterchangeFormat (0x0201), JPEGInterchangeFormatLength (0x0202)
+            jpeg_offset = ifd_offset + 2 + 3 * 12 + 4
+            tiff_hdr = struct.pack("<2sHI", b"II", 42, ifd_offset)
+            ifd = (
+                struct.pack("<H", 3)
+                + struct.pack("<HHII", 0x0112, 3, 1, 6)
+                + struct.pack("<HHII", 0x0201, 4, 1, jpeg_offset)
+                + struct.pack("<HHII", 0x0202, 4, 1, len(jpeg_bytes))
+                + struct.pack("<I", 0)
+            )
+            synth_raw = root / "NATIVE.ARW"
+            synth_raw.write_bytes(tiff_hdr + ifd + jpeg_bytes + b"\x00" * 512)
+
+            loader = thumbnails.ThumbnailLoader(Path("missing_et.exe"), cache_dir=root / "cache", max_disk_bytes=12000)
+            try:
+                with mock.patch("subprocess.run") as m_run:
+                    res = loader.load_thumbnail(synth_raw, max_size=200)
+                    self.assertTrue(res.ok)
+                    self.assertEqual(res.source, "raw_native")
+                    self.assertLess(res.width, res.height)  # rotated portrait
+                    exif_txt = raw_preview.read_exif_summary(synth_raw, exiftool_path=None)
+                    self.assertIn("ILCE-TEST", exif_txt)
+                    m_run.assert_not_called()
+
+                # Test bounded disk pruning evicts older cache entries cleanly
+                cdir = root / "cache"
+                old_f = cdir / "oldest.jpg"
+                mid_f = cdir / "mid.jpg"
+                new_f = cdir / "newest.jpg"
+                old_f.write_bytes(b"a" * 6000)
+                mid_f.write_bytes(b"b" * 6000)
+                new_f.write_bytes(b"c" * 6000)
+                os.utime(old_f, (1000.0, 1000.0))
+                os.utime(mid_f, (2000.0, 2000.0))
+                os.utime(new_f, (3000.0, 3000.0))
+                loader.prune_disk_cache()
+                self.assertFalse(old_f.exists())
+                self.assertTrue(new_f.exists())
             finally:
                 loader.cleanup()
 

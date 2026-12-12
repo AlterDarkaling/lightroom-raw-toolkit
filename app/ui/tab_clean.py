@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.core import logger, planner_clean, platform_paths
+from app.core import exif_bridge, logger, planner_clean, platform_paths
 from app.core.models import CleanupPlan
 from app.ui.theme import ThemeSpec
 from app.ui.widgets import InfoTipBadge, ModernDatePicker, SwitchRow
@@ -166,15 +166,19 @@ class CleanTab(WorkflowTab):
 
         self._sw_use_file_date = SwitchRow(sec_safety)
         self._sw_color_labels = SwitchRow(sec_safety)
+        self._sw_edited_xmp = SwitchRow(sec_safety)
         self._sw_include_orphan = SwitchRow(sec_safety)
         self._sw_raw_only = SwitchRow(sec_safety)
         self.chk_clean_use_file_date = self._sw_use_file_date.switch
         self.chk_clean_color_labels = self._sw_color_labels.switch
         self.chk_clean_color_labels.setChecked(True)
+        self.chk_clean_edited_xmp = self._sw_edited_xmp.switch
+        self.chk_clean_edited_xmp.setChecked(True)
         self.chk_clean_include_orphan = self._sw_include_orphan.switch
         self.chk_clean_raw_only = self._sw_raw_only.switch
         safe_lay.addWidget(self._sw_use_file_date)
         safe_lay.addWidget(self._sw_color_labels)
+        safe_lay.addWidget(self._sw_edited_xmp)
         safe_lay.addWidget(self._sw_include_orphan)
         safe_lay.addWidget(self._sw_raw_only)
 
@@ -211,6 +215,7 @@ class CleanTab(WorkflowTab):
             self.rad_clean_recent.toggled,
             self.chk_clean_use_file_date.toggled,
             self.chk_clean_color_labels.toggled,
+            self.chk_clean_edited_xmp.toggled,
             self.chk_clean_include_orphan.toggled,
             self.chk_clean_raw_only.toggled,
             self.cmb_clean_dest.currentIndexChanged,
@@ -223,6 +228,7 @@ class CleanTab(WorkflowTab):
         self.date_clean_cutoff.apply_theme(spec)
         self._sw_use_file_date.apply_theme(spec)
         self._sw_color_labels.apply_theme(spec)
+        self._sw_edited_xmp.apply_theme(spec)
         self._sw_include_orphan.apply_theme(spec)
         self._sw_raw_only.apply_theme(spec)
 
@@ -274,6 +280,9 @@ class CleanTab(WorkflowTab):
         self._sw_color_labels.lbl_title.setText(tr("CleanProtectColorLabels"))
         self._sw_color_labels.lbl_sub.setText(tr("CleanProtectColorLabelsSub"))
         self._sw_color_labels.set_info_tip(tr("InfoTipColorLabels"))
+        self._sw_edited_xmp.lbl_title.setText(tr("CleanProtectEditedXmp"))
+        self._sw_edited_xmp.lbl_sub.setText(tr("CleanProtectEditedXmpSub"))
+        self._sw_edited_xmp.set_info_tip(tr("InfoTipEditedXmp"))
         self._sw_include_orphan.lbl_title.setText(tr("CleanIncludeOrphan"))
         self._sw_include_orphan.lbl_sub.setText(tr("CleanIncludeOrphanSub"))
         self._sw_include_orphan.set_info_tip(tr("InfoTipIncludeOrphan"))
@@ -298,6 +307,7 @@ class CleanTab(WorkflowTab):
         keep_days = self.spin_clean_days.value() if self.rad_clean_recent.isChecked() else None
         use_fd = self.chk_clean_use_file_date.isChecked()
         prot_lbl = self.chk_clean_color_labels.isChecked()
+        prot_edit = self.chk_clean_edited_xmp.isChecked()
         inc_orphan = self.chk_clean_include_orphan.isChecked()
         del_ro = self.chk_clean_raw_only.isChecked()
         dest_mode = str(self.cmb_clean_dest.currentData() or "trash")
@@ -314,6 +324,7 @@ class CleanTab(WorkflowTab):
                 delete_raw_only=del_ro,
                 include_orphan_raw=inc_orphan,
                 protect_color_labels=prot_lbl,
+                protect_edited_xmp=prot_edit,
                 pair_sibling_dirs=pair_sib,
                 cleanup_mode=dest_mode,
                 raw_extensions=ctx.extra_raw_extensions,
@@ -355,6 +366,21 @@ class CleanTab(WorkflowTab):
             it.checked = checked
         planner_clean.recalculate_cleanup_plan(self.plan)
         return True
+
+    def item_rating(self, item_key: str) -> int:
+        if self.plan:
+            for it in self.plan.items:
+                if str(it.raw_path) == item_key:
+                    return int(it.star_rating)
+        return 0
+
+    def rate_item(self, item_key: str, stars: int, exiftool_path: Path | None) -> int | None:
+        if not self.plan:
+            return None
+        p = Path(item_key)
+        exif_bridge.write_raw_xmp_rating(p, stars, exiftool_path=exiftool_path)
+        planner_clean.apply_item_star_rating(self.plan, p, stars)
+        return max(0, min(5, int(stars)))
 
     def inspect_item(self, raw_path_str: str) -> LightboxInfo:
         if self.plan:
@@ -426,14 +452,15 @@ class CleanTab(WorkflowTab):
                 checked=it.checked,
                 checkable=True,
                 size_text=logger.format_size(it.size_bytes),
-                rating_text="0*",
+                rating_text=f"★{it.star_rating}" if it.star_rating >= 1 else "0*",
                 status_text=tr("BadgeOrphan") if it.is_orphan_raw else ("RAW-only" if it.is_raw_only else ("+xmp" if it.delete_sidecars else "")),
                 tooltip=str(it.raw_path),
                 group_key=it.group_key,
                 size_bytes=it.size_bytes,
-                badge_text=tr("BadgeOrphan") if it.is_orphan_raw else "",
-                badge_kind="warn" if it.is_orphan_raw else "",
+                badge_text=(f"★{it.star_rating}" if it.star_rating >= 1 else (tr("BadgeOrphan") if it.is_orphan_raw else "")),
+                badge_kind=("star" if it.star_rating >= 1 else ("warn" if it.is_orphan_raw else "")),
                 is_orphan=it.is_orphan_raw,
+                star_rating=it.star_rating,
             )
             for it in plan.items
         ]
@@ -469,4 +496,5 @@ class CleanTab(WorkflowTab):
                 plan, project_root=ctx.project_root, progress_cb=prog, cancel_flag=cancel
             ),
             format_done_status=_done_status,
+            refresh_backups_after=is_staging,
         )

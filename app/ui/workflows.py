@@ -38,6 +38,7 @@ class PreviewItemRow:
     badge_text: str = ""
     badge_kind: str = ""
     is_orphan: bool = False
+    star_rating: int = 0
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ class WorkflowTab(QWidget):
             return True
         return False
 
-    def on_activated(self, project_root: Path) -> None:
+    def on_activated(self, project_root: Path, photo_root: Path | None = None) -> None:
         return
 
     def set_plan(self, plan: Any) -> None:
@@ -148,6 +149,12 @@ class WorkflowTab(QWidget):
 
     def inspect_item(self, item_key: str) -> LightboxInfo:
         return LightboxInfo(Path(item_key), (), "", "-")
+
+    def item_rating(self, item_key: str) -> int:
+        return 0
+
+    def rate_item(self, item_key: str, stars: int, exiftool_path: Path | None) -> int | None:
+        return None
 
     def build_execute_request(
         self, ctx: ExecContext, tr: Callable[..., str]
