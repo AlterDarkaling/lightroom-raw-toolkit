@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_data_files
 ROOT = Path(SPECPATH).resolve().parent
 
 def _resolve_app_version() -> str:
-    default_ver = "1.6.0"
+    default_ver = "1.6.1"
     init_py = ROOT / "app" / "__init__.py"
     if init_py.is_file():
         m = re.search(r'__version__\s*=\s*"([^"]+)"', init_py.read_text(encoding="utf-8"))
