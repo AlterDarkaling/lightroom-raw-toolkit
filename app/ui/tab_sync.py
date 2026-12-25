@@ -144,6 +144,8 @@ class SyncTab(WorkflowTab):
         lay.addWidget(sec_src)
         lay.addStretch(1)
 
+        self.spin_sync_days.valueChanged.connect(lambda *_a: self.rad_sync_recent.setChecked(True))
+        self.txt_sync_sub.textEdited.connect(lambda txt: self.rad_sync_sub.setChecked(True) if txt.strip() else None)
         for sig in (
             self.rad_sync_jpg.toggled,
             self.rad_sync_sidecar.toggled,

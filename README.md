@@ -2,13 +2,14 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-A safe, **Recycle-Bin-first** Windows toolkit for photographers who shoot **RAW + JPG/HEIF** — clean unrated old RAWs safely and sync star ratings across **Lightroom Classic**, **Capture One**, **Luminar Neo**, **Adobe Bridge / Camera Raw**, **Sony Imaging Edge Desktop**, **PixCake**, and **PixPretty**, with explicit compatibility boundaries for cloud/encrypted editors.
+A safe, **Recycle-Bin / Trash-first** cross-platform **Windows & macOS** toolkit for photographers who shoot **RAW + JPG/HEIF** — clean unrated old RAWs safely (OS Trash or `_ToDelete_Staging` quarantine), preview & rate shots directly in-app, and sync star ratings across **Lightroom Classic**, **Capture One**, **Luminar Neo**, **Adobe Bridge / Camera Raw**, **Sony Imaging Edge Desktop**, **PixCake**, and **PixPretty**, with explicit compatibility boundaries for cloud/encrypted editors.
 
 ## Features
 
-- **`[1]` Clean unrated old RAW files** — Moves old, unstarred RAW files (and companion `.acr` caches) to the **Windows Recycle Bin** while keeping every starred shot and its companion JPG/HEIF.
-- **`[2]` Sync star ratings to JPG** — Writes ratings from software databases or companion RAW / `.xmp` files back into matching JPGs (visible in Windows Explorer & albums), or into `.xmp` sidecars without touching JPG bytes.
-- **`[3]` One-click backup rollback** — Restores exact original JPG files and timestamps from `backups\` if you ever change your mind.
+- **`[1]` Clean unrated old RAW files** — Moves old, unstarred RAW files (and safe companion `.acr` caches) to the **OS Recycle Bin / Trash** or a reversible **`_ToDelete_Staging` quarantine**, while keeping every starred, color-labeled (`.lrcat` / XMP `Label` / PM `ColorClass`), edited-XMP (`crs:HasSettings`/`HasCrop`), and companion JPG/HEIF file. Supports sibling `RAW/` + `JPG/` folder pairing and opt-in orphan RAW cleanup.
+- **`[2]` Sync star ratings to JPG** — Writes ratings from software databases or companion RAW / `.xmp` files back into matching JPG/HEIF files (visible in Explorer/Finder & albums), or into `.xmp` sidecars without touching JPG bytes.
+- **`[3]` One-click Restore & Rollback** — Restores exact original JPG files and timestamps from `backups\`, restores individual or full batches of quarantined RAWs from `_ToDelete_Staging` (safely skipping overwrite collisions), or moves reviewed staging batches to Trash.
+- **Fast Native RAW Preview & Interactive Lightbox** — Zero-subprocess embedded JPEG preview extraction (`.ARW`/`.CR2`/`.NEF`/`.DNG`/`.CR3`) with bounded LRU disk cache, justified gallery, folder chips, filename search, star/orphan filters, **A/B split compare** (`C` / Pin `P`), click/wheel 1:1 zoom (`Z`), async EXIF bar (`I`), and direct **`0–5` `.xmp` star rating** (auto-protecting `★1+` RAWs from cleanup).
 
 ## Supported Software & Boundaries
 
@@ -39,22 +40,33 @@ A safe, **Recycle-Bin-first** Windows toolkit for photographers who shoot **RAW 
 
 ### Option A: Minimalist Desktop GUI (Cross-platform Windows / macOS)
 
-Features Modern Darkroom themes (Auto system Light/Dark, Pure Mono B/W & 5 accent colors), folder drag-and-drop, visual photo thumbnail previews, per-folder/per-file unchecking before execution, and built-in ExifTool support.
+Features 7 unified themes (`Auto`, `Minimal Daylight`, `Night Darkroom`, `Pure Mono Light`, `Pure Mono Dark`, `Fuji Classic`, `Warm Film`), drag-and-drop folders, justified native RAW thumbnail previews, live search & star/orphan filters, A/B compare Lightbox, direct `0–5` `.xmp` star rating, per-folder/per-file checks, quarantine staging & restore, and built-in ExifTool support.
+
+**Keyboard shortcuts (Gallery & Lightbox):**
+- `←/→/↑/↓` or `WASD` / `PageUp` / `PageDown`: Navigate photos
+- `Space` / `X`: Toggle check state (selected for cleanup/sync)
+- `Enter`: Open Lightbox inspector
+- `0–5`: Write `.xmp` star rating (`1–5★` auto-protects RAW from cleanup)
+- `Z`: Toggle 1:1 zoom (wheel zooms & pans) · `C`: A/B compare · `P`: Pin `B→A` · `I`: Toggle EXIF bar
 
 1. **Download & Run (Zero setup)**:
    - Grab the latest build from [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases):
      - **Windows**: `LightroomRawToolkit-win-x64.zip` — extract and double-click **`LightroomRawToolkit.exe`** (ExifTool bundled!)
-     - **macOS**: `LightroomRawToolkit-macos-*.dmg` — drag **`LightroomRawToolkit.app`** to Applications (ExifTool bundled; or `brew install exiftool` if running from source)
-2. **Or run from source**:
+     - **macOS (Apple Silicon `arm64`)**: `LightroomRawToolkit-macos-arm64.dmg` — drag **`LightroomRawToolkit.app`** to Applications (ExifTool bundled). Because builds are currently unsigned/unnotarized, run once if Gatekeeper blocks launch:
+       ```bash
+       xattr -dr com.apple.quarantine /Applications/LightroomRawToolkit.app
+       ```
+2. **Or run from source (requires Python `3.10+`)**:
    ```bash
    pip install -r requirements-gui.txt
    ```
    - **Windows**: Double-click **`Start-GUI.bat`** (or drop a photo folder onto it)
-   - **macOS**: Double-click **`Start-GUI.command`** (or run `python3 -m app.main`)
-   - Local packaging: `scripts\Build-WindowsGui.ps1` (Windows) / `bash scripts/build_macos_gui.sh` (macOS)
-3. Click **Scan & Preview (Read-Only)**, review folder totals & thumbnails (double-click any item for larger preview), then confirm execution.
+   - **macOS**: Double-click **`Start-GUI.command`** (or run `python3 -m app.main`; `brew install exiftool` optional if not bundled)
+   - Local packaging (requires `pip install pyinstaller`): `scripts\Build-WindowsGui.ps1` (Windows) / `bash scripts/build_macos_gui.sh` (macOS)
+3. Click **Scan & Preview (Read-Only)**, review folder totals & thumbnails (double-click or press `Enter` for Lightbox), then confirm execution.
 
-> macOS note: Lightroom, Capture One, camera/XMP metadata, and macOS Trash are first-class; PixCake, PixPretty, and Luminar Neo macOS local DB paths are marked experimental until verified on live macOS installs.
+> **macOS note**: Lightroom, Capture One, camera/XMP metadata, and macOS Trash are first-class; PixCake, PixPretty, and Luminar Neo macOS local DB paths are marked experimental until verified on live macOS installs.
+> **CLI parity note**: The Windows PowerShell CLI covers core cleanup/sync/JPG rollback workflows; GUI-only features (staging quarantine restore/purge, edited-XMP guard, color-label guard, sibling `RAW/`+`JPG/` pairing, and `0–5` rating) live in the Desktop GUI.
 
 ### Option B: Windows CLI Menu
 
@@ -93,7 +105,10 @@ Sony (`.ARW`), Canon (`.CR2`, `.CR3`), Nikon (`.NEF`, `.NRW`), Fujifilm (`.RAF`)
 # Roll back from a centralized backup folder
 .\scripts\Rollback-JpgBackup.ps1
 
-# Run isolated self-tests (creates temporary files only in %TEMP%)
+# Run Python GUI unit & smoke tests (headless)
+QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests_py -v
+
+# Run isolated PowerShell self-tests (creates temporary files only in %TEMP%)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
 ```
 
@@ -101,4 +116,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for bundled component notices (Qt6 LGPLv3, ExifTool, Strawberry Perl GPLv3, Pillow, Send2Trash).

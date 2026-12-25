@@ -47,7 +47,7 @@ class HeaderBar(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("TopBar")
-        self.setFixedHeight(54)
+        self.setMinimumHeight(54)
         self._photo_root = initial_root
         self._effective_polarity = theme.build_theme_spec(theme_id).polarity
         self._tr: Callable[..., str] = lambda k, *_a: k
@@ -130,6 +130,7 @@ class HeaderBar(QFrame):
 
         self.btn_lang = QPushButton(self)
         self.btn_lang.setObjectName("GhostBtn")
+        self.btn_lang.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_lang.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_lang.clicked.connect(self.languageToggleRequested.emit)
 
@@ -158,8 +159,11 @@ class HeaderBar(QFrame):
 
     def _on_root_text_edited(self) -> None:
         raw = self.txt_root.text().strip().strip('"')
-        if raw and Path(raw).is_dir() and Path(raw).resolve() != self._photo_root:
-            self._on_root_selected(Path(raw))
+        if raw and Path(raw).is_dir():
+            if Path(raw).resolve() != self._photo_root:
+                self._on_root_selected(Path(raw))
+        else:
+            self.txt_root.setText(str(self._photo_root))
 
     def _on_root_selected(self, new_root: Path) -> None:
         if not new_root.is_dir():

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -12,6 +13,15 @@ from app.core import exif_bridge, logger, platform_paths, ratings_db, trash
 from app.core.models import CleanupGroup, CleanupItem, CleanupPlan
 
 STAGING_DIR_NAME = "_ToDelete_Staging"
+
+
+def _has_sibling_raw(raw_path: Path, folder_files_lower: dict[str, Path]) -> bool:
+    base_lower = raw_path.stem.lower()
+    raw_ext = raw_path.suffix.lower()
+    for ext in platform_paths.DEFAULT_RAW_EXTENSIONS:
+        if ext != raw_ext and (base_lower + ext) in folder_files_lower:
+            return True
+    return False
 
 
 def try_parse_date_prefix(name: str) -> date | None:
@@ -30,7 +40,10 @@ def _norm_folder_key(folder: Path, base_lower: str) -> tuple[str, str]:
         resolved = str(folder.resolve())
     except OSError:
         resolved = str(folder)
-    return (os.path.normpath(resolved).rstrip("\\/").lower(), base_lower)
+    return (
+        unicodedata.normalize("NFC", os.path.normpath(resolved).rstrip("\\/").lower()),
+        unicodedata.normalize("NFC", base_lower),
+    )
 
 
 def _find_raw_sidecars(
@@ -66,14 +79,30 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
     fmt_counts: dict[str, int] = {}
     no_xmp_groups = 0
 
+    total_rated_delta = 0
     for grp in plan.groups:
+        base_kept = getattr(grp, "_base_kept_rated", None)
+        if base_kept is None:
+            base_kept = grp.kept_rated - sum(1 for it in grp.items if it.star_rating >= 1)
+            setattr(grp, "_base_kept_rated", base_kept)
+        grp_rated_now = sum(1 for it in grp.items if it.star_rating >= 1)
+        grp.kept_rated = base_kept + grp_rated_now
+        total_rated_delta += grp_rated_now
+
         grp_cnt = 0
         grp_bytes = 0
         grp_ro = 0
         grp_orphan = 0
+        unrated_items = 0
+        unrated_checked = 0
         for it in grp.items:
+            if it.star_rating >= 1:
+                it.checked = False
+                continue
+            unrated_items += 1
             if not it.checked:
                 continue
+            unrated_checked += 1
             grp_cnt += 1
             grp_bytes += it.size_bytes
             if it.is_raw_only:
@@ -95,11 +124,16 @@ def recalculate_cleanup_plan(plan: CleanupPlan) -> CleanupPlan:
         grp.checked_target_bytes = grp_bytes
         grp.checked_raw_only_count = grp_ro
         grp.checked_orphan_count = grp_orphan
-        grp.checked = grp_cnt > 0 and all(it.checked for it in grp.items)
+        grp.checked = unrated_items > 0 and unrated_checked == unrated_items
         grp.has_no_xmp_zero_rated = (grp.xmp_count == 0 and grp.kept_rated == 0 and grp_cnt > 0)
         if grp.has_no_xmp_zero_rated:
             no_xmp_groups += 1
 
+    base_plan_kept = getattr(plan, "_base_kept_rated", None)
+    if base_plan_kept is None:
+        base_plan_kept = plan.kept_rated - sum(1 for it in plan.items if it.star_rating >= 1)
+        setattr(plan, "_base_kept_rated", base_plan_kept)
+    plan.kept_rated = base_plan_kept + total_rated_delta
     plan.checked_target_count = total_count
     plan.checked_target_bytes = total_bytes
     plan.checked_sidecar_count = total_sidecars
@@ -135,7 +169,10 @@ def set_group_checked(plan: CleanupPlan, group_key: str, checked: bool) -> Clean
     for grp in plan.groups:
         if _same_group_key(grp.group_key, group_key):
             for it in grp.items:
-                it.checked = checked
+                if checked and it.star_rating >= 1:
+                    it.checked = False
+                else:
+                    it.checked = checked
             break
     return recalculate_cleanup_plan(plan)
 
@@ -143,13 +180,18 @@ def set_group_checked(plan: CleanupPlan, group_key: str, checked: bool) -> Clean
 def set_item_checked(plan: CleanupPlan, raw_path: Path, checked: bool) -> CleanupPlan:
     for it in plan.items:
         if _same_path(it.raw_path, raw_path):
-            it.checked = checked
+            it.checked = False if (checked and it.star_rating >= 1) else checked
             break
     return recalculate_cleanup_plan(plan)
 
 
 def apply_item_star_rating(plan: CleanupPlan, raw_path: Path, rating: int) -> CleanupPlan:
     """Update live item star rating after user grades it and protect >=1-star items from cleanup."""
+    if getattr(plan, "_base_kept_rated", None) is None:
+        setattr(plan, "_base_kept_rated", plan.kept_rated - sum(1 for it in plan.items if it.star_rating >= 1))
+    for grp in plan.groups:
+        if getattr(grp, "_base_kept_rated", None) is None:
+            setattr(grp, "_base_kept_rated", grp.kept_rated - sum(1 for it in grp.items if it.star_rating >= 1))
     r = max(0, min(5, int(rating)))
     for it in plan.items:
         if _same_path(it.raw_path, raw_path):
@@ -207,6 +249,7 @@ def scan_cleanup_plan(
             explicit_catalog=explicit_catalog,
             pixcake_db_root=pixcake_db_root,
             pixpretty_db_root=pixpretty_db_root,
+            protect_color_labels=protect_color_labels,
         )
         db_ratings = db_res.ratings
         db_labels = db_res.labels
@@ -229,8 +272,13 @@ def scan_cleanup_plan(
         for sd in sib_dirs:
             try:
                 for p in sd.iterdir():
-                    if p.is_file() and p.suffix.lower() in comp_ext_set:
+                    if not p.is_file():
+                        continue
+                    suf_l = p.suffix.lower()
+                    if suf_l in comp_ext_set:
                         sib_has_comp = True
+                        sib_map.setdefault(p.name.lower(), p)
+                    elif suf_l == ".xmp":
                         sib_map.setdefault(p.name.lower(), p)
             except OSError:
                 continue
@@ -284,7 +332,7 @@ def scan_cleanup_plan(
                     try:
                         if datetime.fromtimestamp(f.stat().st_mtime).date() < cutoff:
                             raws.append(f)
-                    except OSError:
+                    except (OSError, OverflowError, ValueError):
                         pass
             if not raws:
                 continue
@@ -294,14 +342,22 @@ def scan_cleanup_plan(
             for rf in sorted(raws):
                 base_lower = rf.stem.lower()
                 comps, sib_has_comp, sib_dirs = _find_companions(cur_dir, lower_map, base_lower)
-                acr_path = lower_map.get(base_lower + ".acr")
+                acr_path = None if _has_sibling_raw(rf, lower_map) else lower_map.get(base_lower + ".acr")
                 del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
+                if sib_dirs:
+                    _sd_l, sib_map, _shc = _get_sibling_info(cur_dir)
+                    extra_read = list(read_sc)
+                    for ck in (base_lower + ".xmp", *(c.name.lower() + ".xmp" for c in comps)):
+                        xp = sib_map.get(ck)
+                        if xp is not None and xp not in extra_read:
+                            extra_read.append(xp)
+                    read_sc = tuple(extra_read)
                 raw_candidates.append(
                     (flat_key, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path, dir_has_comp or sib_has_comp, sib_dirs)
                 )
     else:
         cand_folders = sorted(
-            (d for d in root.iterdir() if d.is_dir() and d.name != STAGING_DIR_NAME),
+            (d for d in root.iterdir() if d.is_dir() and not d.is_symlink() and d.name != STAGING_DIR_NAME),
             key=lambda p: p.name,
         )
         total_f = len(cand_folders)
@@ -337,8 +393,16 @@ def scan_cleanup_plan(
                     comps, sib_has_comp, sib_dirs = _find_companions(cur_dir, lower_map, base_lower)
                     if sib_has_comp:
                         folder_has_comp = True
-                    acr_path = lower_map.get(base_lower + ".acr")
+                    acr_path = None if _has_sibling_raw(rf, lower_map) else lower_map.get(base_lower + ".acr")
                     del_sc, read_sc, sc_err = _find_raw_sidecars(rf, lower_map)
+                    if sib_dirs:
+                        _sd_l, sib_map, _shc = _get_sibling_info(cur_dir)
+                        extra_read = list(read_sc)
+                        for ck in (base_lower + ".xmp", *(c.name.lower() + ".xmp" for c in comps)):
+                            xp = sib_map.get(ck)
+                            if xp is not None and xp not in extra_read:
+                                extra_read.append(xp)
+                        read_sc = tuple(extra_read)
                     folder_cands.append(
                         (gkey, cur_dir, rf, base_lower, del_sc, read_sc, sc_err, comps, acr_path, dir_has_comp or sib_has_comp, sib_dirs)
                     )
@@ -485,6 +549,22 @@ def _unique_staging_dest(dest: Path) -> Path:
         idx += 1
 
 
+def _write_staging_manifest_atomic(staging_batch_dir: Path, root_path: Path, entries: list[dict[str, str]]) -> None:
+    manifest_path = staging_batch_dir / "staging_manifest.json"
+    tmp_path = staging_batch_dir / ".staging_manifest.json.tmp"
+    payload = json.dumps(
+        {
+            "RootPath": str(root_path),
+            "CreatedAt": datetime.now().isoformat(),
+            "Files": entries,
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    tmp_path.write_text(payload, encoding="utf-8")
+    os.replace(tmp_path, manifest_path)
+
+
 def execute_cleanup_plan(
     plan: CleanupPlan,
     project_root: Path,
@@ -497,13 +577,14 @@ def execute_cleanup_plan(
     if plan.has_active_lr_lock and not plan.no_catalog:
         raise RuntimeError("Active Lightroom lock (.lrcat.lock); close Lightroom or enable NoCatalog first.")
 
-    checked_items = [it for it in plan.items if it.checked]
+    checked_items = [it for it in plan.items if it.checked and it.star_rating < 1]
     if not checked_items:
         return 0, [], None
 
     mode = cleanup_mode or plan.cleanup_mode or "trash"
     ok_raws = 0
     all_fails: list[tuple[Path, str]] = []
+    handled_sidecars: set[Path] = set()
     log_lines = [
         f"Cleanup Root: {plan.root_path}",
         f"Rule: {plan.rule_desc}",
@@ -513,67 +594,78 @@ def execute_cleanup_plan(
 
     staging_batch_dir: Path | None = None
     manifest_entries: list[dict[str, str]] = []
+    root_res = plan.root_path.resolve()
     if mode == "staging":
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        staging_batch_dir = plan.root_path / STAGING_DIR_NAME / ts
-        staging_batch_dir.mkdir(parents=True, exist_ok=True)
+        staging_batch_dir = logger.unique_timestamp_dir(plan.root_path / STAGING_DIR_NAME)
+        _write_staging_manifest_atomic(staging_batch_dir, plan.root_path, manifest_entries)
 
     total = len(checked_items)
     for idx, it in enumerate(checked_items, 1):
         if cancel_flag and cancel_flag():
             log_lines.append("CANCELLED BY USER")
             break
-        batch: list[Path] = [it.raw_path]
-        batch.extend(it.delete_sidecars)
-        if it.acr_path is not None:
-            batch.append(it.acr_path)
+        extras: list[Path] = []
+        for sc in it.delete_sidecars:
+            if sc not in handled_sidecars:
+                extras.append(sc)
+        if it.acr_path is not None and it.acr_path not in handled_sidecars:
+            extras.append(it.acr_path)
 
         if mode == "staging" and staging_batch_dir is not None:
             try:
-                rel_dir = it.folder_path.resolve().relative_to(plan.root_path.resolve())
+                rel_dir = it.folder_path.resolve().relative_to(root_res)
             except Exception:
                 rel_dir = Path(it.folder_path.name)
             dest_dir = staging_batch_dir / rel_dir
             dest_dir.mkdir(parents=True, exist_ok=True)
+            batch_res = staging_batch_dir.resolve()
             raw_ok = False
-            for src in batch:
-                try:
-                    dst = _unique_staging_dest(dest_dir / src.name)
-                    shutil.move(str(src), str(dst))
-                    manifest_entries.append({"src": str(src), "dst": str(dst)})
-                    if src == it.raw_path:
-                        raw_ok = True
-                    log_lines.append(f"[STAGED] {src} -> {dst}")
-                except Exception as exc:
-                    all_fails.append((src, str(exc)))
-                    log_lines.append(f"[FAILED] {src} :: {exc}")
+            try:
+                dst = _unique_staging_dest(dest_dir / it.raw_path.name)
+                shutil.move(str(it.raw_path), str(dst))
+                src_rel = str(it.raw_path.resolve().relative_to(root_res)).replace("\\", "/") if it.raw_path.resolve().is_relative_to(root_res) else ""
+                dst_rel = str(dst.resolve().relative_to(batch_res)).replace("\\", "/")
+                manifest_entries.append({"src": str(it.raw_path), "dst": str(dst), "src_rel": src_rel, "dst_rel": dst_rel})
+                raw_ok = True
+                log_lines.append(f"[STAGED] {it.raw_path} -> {dst}")
+            except Exception as exc:
+                all_fails.append((it.raw_path, str(exc)))
+                log_lines.append(f"[FAILED] {it.raw_path} :: {exc}")
             if raw_ok:
                 ok_raws += 1
+                for src in extras:
+                    try:
+                        dst = _unique_staging_dest(dest_dir / src.name)
+                        shutil.move(str(src), str(dst))
+                        handled_sidecars.add(src)
+                        src_rel = str(src.resolve().relative_to(root_res)).replace("\\", "/") if src.resolve().is_relative_to(root_res) else ""
+                        dst_rel = str(dst.resolve().relative_to(batch_res)).replace("\\", "/")
+                        manifest_entries.append({"src": str(src), "dst": str(dst), "src_rel": src_rel, "dst_rel": dst_rel})
+                        log_lines.append(f"[STAGED] {src} -> {dst}")
+                    except Exception as exc:
+                        all_fails.append((src, str(exc)))
+                        log_lines.append(f"[FAILED] {src} :: {exc}")
+                _write_staging_manifest_atomic(staging_batch_dir, plan.root_path, manifest_entries)
         else:
-            moved, failed = trash.move_to_trash(batch, trash_fn=trash_fn)
-            if it.raw_path in moved:
+            moved_raw, failed_raw = trash.move_to_trash([it.raw_path], trash_fn=trash_fn)
+            if it.raw_path in moved_raw:
                 ok_raws += 1
                 log_lines.append(f"[TRASHED] {it.raw_path}")
-            for fp, msg in failed:
-                all_fails.append((fp, msg))
-                log_lines.append(f"[FAILED] {fp} :: {msg}")
+                if extras:
+                    moved_ext, failed_ext = trash.move_to_trash(extras, trash_fn=trash_fn)
+                    handled_sidecars.update(moved_ext)
+                    for fp, msg in failed_ext:
+                        all_fails.append((fp, msg))
+                        log_lines.append(f"[FAILED] {fp} :: {msg}")
+            else:
+                for fp, msg in failed_raw:
+                    all_fails.append((fp, msg))
+                    log_lines.append(f"[FAILED] {fp} :: {msg}")
         if progress_cb:
             progress_cb(idx, total)
 
     if mode == "staging" and staging_batch_dir is not None:
-        manifest_path = staging_batch_dir / "staging_manifest.json"
-        manifest_path.write_text(
-            json.dumps(
-                {
-                    "RootPath": str(plan.root_path),
-                    "CreatedAt": datetime.now().isoformat(),
-                    "Files": manifest_entries,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        _write_staging_manifest_atomic(staging_batch_dir, plan.root_path, manifest_entries)
 
     log_path = logger.create_operation_log(project_root, "raw_cleanup", log_lines)
     return ok_raws, all_fails, log_path

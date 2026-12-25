@@ -5,6 +5,7 @@ import os
 import re
 import sqlite3
 import sys
+import unicodedata
 from pathlib import Path
 
 from app.core.exif_bridge import merge_rating
@@ -17,8 +18,13 @@ class CatalogReadError(RuntimeError):
 
 
 def _open_sqlite_ro(db_path: Path, timeout: float = 5.0) -> sqlite3.Connection:
-    clean = str(db_path).replace("\\", "/").replace("?", "%3F").replace("#", "%23")
-    return sqlite3.connect(f"file:{clean}?mode=ro", uri=True, timeout=timeout)
+    clean = str(db_path).replace("\\", "/")
+    clean = clean.replace("%", "%25").replace("?", "%3F").replace("#", "%23")
+    if clean.startswith("//"):
+        uri = f"file:////{clean.lstrip('/')}?mode=ro"
+    else:
+        uri = f"file:{clean}?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=timeout)
 
 
 def _norm_dir_lower(path_str: str) -> str:
@@ -26,7 +32,26 @@ def _norm_dir_lower(path_str: str) -> str:
         resolved = os.path.realpath(path_str)
     except OSError:
         resolved = path_str
-    return os.path.normpath(resolved).rstrip("\\/").lower()
+    norm = os.path.normpath(resolved).rstrip("\\/").lower()
+    return unicodedata.normalize("NFC", norm)
+
+
+def _safe_mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _join_root_rel(base_root: str, rel_part: str) -> str:
+    b = str(base_root or "").strip()
+    r = str(rel_part or "").strip()
+    if os.name == "nt" and re.match(r"^[a-zA-Z]:$", b):
+        b = b + "\\"
+    if not b and r:
+        return os.path.normpath(r)
+    rel_clean = r.lstrip("\\/")
+    return os.path.normpath(os.path.join(b, rel_clean)) if rel_clean else os.path.normpath(b)
 
 
 def _in_scope(dir_lower: str, scope_lower: str) -> bool:
@@ -52,17 +77,21 @@ def resolve_lr_catalog_path(photo_root: Path | None) -> Path | None:
     dirs.append(sp["documents"] / "Lightroom")
     dirs.append(sp["pictures"] / "Lightroom")
 
+    seen: set[str] = set()
+    all_cands: list[Path] = []
     for d in dirs:
         if not d.is_dir():
             continue
-        cands = [
-            f
-            for f in d.glob("*.lrcat")
-            if f.is_file() and not re.search(r"(Backup|Previews|Sync|Helper|Temporary)", f.name, re.I)
-        ]
-        if cands:
-            cands.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-            return cands[0]
+        for f in _scan_ext_depth(d, (".lrcat",), max_depth=2):
+            if re.search(r"(Backup|Previews|Sync|Helper|Temporary)", f.name, re.I):
+                continue
+            k = str(f).lower()
+            if k not in seen:
+                seen.add(k)
+                all_cands.append(f)
+    if all_cands:
+        all_cands.sort(key=_safe_mtime, reverse=True)
+        return all_cands[0]
     return None
 
 
@@ -267,33 +296,49 @@ def resolve_pixpretty_db_paths(pixpretty_db_root: str | None = None) -> list[Pat
 
 
 def _read_lightroom_catalog(
-    cat_path: Path, extension_filter: set[str] | None = None
+    cat_path: Path,
+    extension_filter: set[str] | None = None,
+    protect_color_labels: bool = False,
 ) -> dict[tuple[str, str], int]:
     ext_where = ""
     if extension_filter:
         cleaned = ",".join("'" + e.lstrip(".").lower().replace("'", "''") + "'" for e in sorted(extension_filter))
         ext_where = f" AND LOWER(f.extension) IN ({cleaned})"
 
-    sql = (
-        "SELECT rf.absolutePath, fld.pathFromRoot, f.baseName, "
-        "MAX(CAST(COALESCE(img.rating, 0) AS INTEGER)), "
-        "MAX(CASE WHEN CAST(COALESCE(img.pick, 0) AS INTEGER) = 1 THEN 1 ELSE 0 END) "
-        "FROM Adobe_images img "
-        "JOIN AgLibraryFile f ON img.rootFile = f.id_local "
-        "JOIN AgLibraryFolder fld ON f.folder = fld.id_local "
-        "JOIN AgLibraryRootFolder rf ON fld.rootFolder = rf.id_local "
-        f"WHERE (COALESCE(img.rating, 0) >= 1 OR COALESCE(img.pick, 0) = 1){ext_where} "
-        "GROUP BY rf.absolutePath, fld.pathFromRoot, LOWER(f.baseName)"
-    )
     ratings: dict[tuple[str, str], int] = {}
     try:
         con = _open_sqlite_ro(cat_path)
         try:
-            for abs_p, pfr, bn, rt, pk in con.execute(sql):
-                folder_dir = os.path.normpath(os.path.join(str(abs_p or ""), str(pfr or "").lstrip("\\/")))
-                eff = rt if rt >= 1 else (1 if pk == 1 else 0)
+            cols = {row[1].lower() for row in con.execute("PRAGMA table_info('Adobe_images')")}
+            has_color_col = "colorlabels" in cols
+            color_expr = (
+                "OR TRIM(COALESCE(img.colorLabels, '')) <> ''"
+                if (protect_color_labels and has_color_col)
+                else ""
+            )
+            color_sel = (
+                "MAX(CASE WHEN TRIM(COALESCE(img.colorLabels, '')) <> '' THEN 1 ELSE 0 END)"
+                if (protect_color_labels and has_color_col)
+                else "0"
+            )
+            sql = (
+                "SELECT rf.absolutePath, fld.pathFromRoot, f.baseName, "
+                "MAX(CAST(COALESCE(img.rating, 0) AS INTEGER)), "
+                "MAX(CASE WHEN CAST(COALESCE(img.pick, 0) AS INTEGER) = 1 THEN 1 ELSE 0 END), "
+                f"{color_sel} "
+                "FROM Adobe_images img "
+                "JOIN AgLibraryFile f ON img.rootFile = f.id_local "
+                "JOIN AgLibraryFolder fld ON f.folder = fld.id_local "
+                "JOIN AgLibraryRootFolder rf ON fld.rootFolder = rf.id_local "
+                f"WHERE (COALESCE(img.rating, 0) >= 1 OR COALESCE(img.pick, 0) = 1 {color_expr}){ext_where} "
+                "GROUP BY rf.absolutePath, fld.pathFromRoot, LOWER(f.baseName)"
+            )
+            for abs_p, pfr, bn, rt, pk, clr in con.execute(sql):
+                folder_dir = _join_root_rel(str(abs_p or ""), str(pfr or ""))
+                eff = rt if rt >= 1 else (1 if (pk == 1 or clr == 1) else 0)
                 if eff >= 1 and bn:
-                    _merge_tuple(ratings, (_norm_dir_lower(folder_dir), str(bn).strip().lower()), eff)
+                    stem = unicodedata.normalize("NFC", str(bn).strip().lower())
+                    _merge_tuple(ratings, (_norm_dir_lower(folder_dir), stem), eff)
         finally:
             con.close()
     except sqlite3.Error as exc:
@@ -333,9 +378,11 @@ def _read_capture_one_catalog(
                     base_root = win_root.strip() or cat_dir
                 else:
                     base_root = mac_root.strip() or win_root.strip() or cat_dir
-                rel_clean = str(relp or "").strip().lstrip("\\/")
-                dir_part = os.path.normpath(os.path.join(base_root, rel_clean)) if rel_clean else os.path.normpath(base_root)
-                stem = os.path.splitext(fn.strip())[0].lower()
+                if not mac_root.strip() and not win_root.strip() and str(relp or "").strip().startswith("/"):
+                    dir_part = os.path.normpath(str(relp).strip())
+                else:
+                    dir_part = _join_root_rel(base_root, str(relp or ""))
+                stem = unicodedata.normalize("NFC", os.path.splitext(fn.strip())[0].lower())
                 if rt >= 1 and stem:
                     _merge_tuple(ratings, (_norm_dir_lower(dir_part), stem), int(rt))
         finally:
@@ -560,6 +607,7 @@ def read_all_software_ratings(
     pixcake_db_root: str | None = None,
     pixpretty_db_root: str | None = None,
     extension_filter: set[str] | None = None,
+    protect_color_labels: bool = False,
 ) -> DbLoadResult:
     """Load and merge read-only ratings across discovered/selected software databases."""
     merged: dict[tuple[str, str], int] = {}
@@ -592,7 +640,7 @@ def read_all_software_ratings(
             locked = Path(str(explicit_catalog) + ".lock").exists()
             if locked:
                 lock_warnings.append(str(explicit_catalog))
-            m = _read_lightroom_catalog(explicit_catalog, ext_set)
+            m = _read_lightroom_catalog(explicit_catalog, ext_set, protect_color_labels=protect_color_labels)
             for k, v in m.items():
                 _merge_tuple(merged, k, v)
             lbl = f"Lightroom ({explicit_catalog.name})"
@@ -605,7 +653,7 @@ def read_all_software_ratings(
         locked = Path(str(lr) + ".lock").exists()
         if locked:
             lock_warnings.append(str(lr))
-        m = _read_lightroom_catalog(lr, ext_set)
+        m = _read_lightroom_catalog(lr, ext_set, protect_color_labels=protect_color_labels)
         for k, v in m.items():
             _merge_tuple(merged, k, v)
         labels.append(f"Lightroom ({lr.name})")

@@ -4,23 +4,23 @@ import hashlib
 import io
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
 from app.core import raw_preview
-from app.core.exif_bridge import subprocess_no_window_kwargs
+from app.core.exif_bridge import run_exiftool_stdin
 from app.core.models import ThumbnailResult
 from app.core.platform_paths import COMPANION_IMAGE_EXTENSIONS
 
 
-def default_persistent_cache_dir() -> Path:
-    """Return bounded persistent disk cache directory across Windows/macOS/Linux."""
+def default_persistent_cache_dir() -> tuple[Path, bool]:
+    """Return (cache_dir, owns_dir) bounded persistent disk cache directory across platforms."""
     candidates: list[Path] = []
     if sys.platform == "win32":
         local_app = os.environ.get("LOCALAPPDATA")
@@ -36,10 +36,10 @@ def default_persistent_cache_dir() -> Path:
     for c in candidates:
         try:
             c.mkdir(parents=True, exist_ok=True)
-            return c
+            return c, False
         except OSError:
             continue
-    return Path(tempfile.mkdtemp(prefix="lrt_thumbs_"))
+    return Path(tempfile.mkdtemp(prefix="lrt_thumbs_")), True
 
 
 class ThumbnailLoader:
@@ -53,14 +53,18 @@ class ThumbnailLoader:
         max_disk_bytes: int = 512 * 1024 * 1024,
     ) -> None:
         self.exiftool_path = exiftool_path
-        self._owns_cache_dir = False
         self._is_persistent = cache_dir is None
-        self.cache_dir = Path(cache_dir) if cache_dir is not None else default_persistent_cache_dir()
+        if cache_dir is not None:
+            self.cache_dir = Path(cache_dir)
+            self._owns_cache_dir = False
+        else:
+            self.cache_dir, self._owns_cache_dir = default_persistent_cache_dir()
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.max_memory_items = max(16, int(max_memory_items))
         self.max_disk_bytes = max(1024, int(max_disk_bytes))
         self._write_count = 0
         self._lock = threading.Lock()
+        self._prune_lock = threading.Lock()
         self._mem: OrderedDict[str, ThumbnailResult] = OrderedDict()
 
     def _cache_key(self, path: Path, max_size: int) -> str | None:
@@ -89,6 +93,11 @@ class ThumbnailLoader:
                 data = disk_file.read_bytes()
                 with Image.open(io.BytesIO(data)) as im:
                     w, h = im.size
+                try:
+                    now = time.time()
+                    os.utime(disk_file, (now, now))
+                except OSError:
+                    pass
                 res = ThumbnailResult(
                     ok=True, path=path, source="cache", image_bytes=data, width=w, height=h
                 )
@@ -148,11 +157,12 @@ class ThumbnailLoader:
             return None
         for tag in ("-PreviewImage", "-JpgFromRaw", "-ThumbnailImage"):
             try:
-                proc = subprocess.run(
-                    [str(self.exiftool_path), "-b", tag, str(raw_path)],
-                    capture_output=True,
+                proc = run_exiftool_stdin(
+                    self.exiftool_path,
+                    ["-b", tag],
+                    [raw_path],
                     timeout=20,
-                    **subprocess_no_window_kwargs(),
+                    binary_stdout=True,
                 )
                 if proc.returncode == 0 and proc.stdout and len(proc.stdout) > 128:
                     return proc.stdout
@@ -215,7 +225,10 @@ class ThumbnailLoader:
         data, w, h = encoded
         res = ThumbnailResult(ok=True, path=path, source=source, image_bytes=data, width=w, height=h)
         try:
-            (self.cache_dir / f"{key}.jpg").write_bytes(data)
+            final_path = self.cache_dir / f"{key}.jpg"
+            tmp_path = self.cache_dir / f".{key}.{os.getpid()}.{threading.get_ident()}.tmp"
+            tmp_path.write_bytes(data)
+            os.replace(tmp_path, final_path)
             with self._lock:
                 self._write_count += 1
                 should_prune = self._is_persistent and (self._write_count % 40 == 0)
@@ -232,6 +245,8 @@ class ThumbnailLoader:
 
     def prune_disk_cache(self) -> None:
         """Keep persistent disk cache bounded under max_disk_bytes by evicting oldest .jpg files."""
+        if not self._prune_lock.acquire(blocking=False):
+            return
         try:
             entries: list[tuple[float, int, Path]] = []
             total = 0
@@ -256,6 +271,8 @@ class ThumbnailLoader:
                     continue
         except OSError:
             pass
+        finally:
+            self._prune_lock.release()
 
     def cleanup(self) -> None:
         with self._lock:

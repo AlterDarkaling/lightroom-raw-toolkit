@@ -98,6 +98,7 @@ class WorkflowTab(QWidget):
         super().__init__(parent)
         self.plan: Any = None
         self.stale: bool = False
+        self.options_epoch: int = 0
         self._populating: bool = False
 
     def has_plan_lock(self) -> bool:
@@ -113,6 +114,7 @@ class WorkflowTab(QWidget):
     def mark_stale(self, force: bool = False) -> bool:
         if self._populating:
             return False
+        self.options_epoch += 1
         if self.plan is not None or force:
             if self.plan is not None:
                 self.stale = True
@@ -122,9 +124,9 @@ class WorkflowTab(QWidget):
     def on_activated(self, project_root: Path, photo_root: Path | None = None) -> None:
         return
 
-    def set_plan(self, plan: Any) -> None:
+    def set_plan(self, plan: Any, start_epoch: int | None = None) -> None:
         self.plan = plan
-        self.stale = False
+        self.stale = (start_epoch is not None and start_epoch != self.options_epoch)
         self.planUpdated.emit()
 
     def build_scan_job(self, ctx: ScanContext) -> Callable[[Any, Any], Any] | None:

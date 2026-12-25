@@ -40,6 +40,9 @@ class RollbackTab(WorkflowTab):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._no_backups_text = "No JPG backups found in backups/."
+        self._prefix_staging = "[Staging RAW] "
+        self._prefix_jpg = "[JPG Backup] "
+        self._files_unit = "files"
         self._photo_root: Path | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 4, 0, 2)
@@ -119,7 +122,11 @@ class RollbackTab(WorkflowTab):
     def refresh_backup_list(self, project_root: Path, photo_root: Path | None = None) -> None:
         if photo_root is not None:
             self._photo_root = photo_root
+        prev_meta = self._selected_batch_meta()
+        prev_path = str(prev_meta.get("path") or "") if prev_meta else ""
+        plan_dir = str(self.plan.backup_dir) if self.plan is not None else ""
         self._populating = True
+        matched_row = -1
         try:
             self.list_backups.clear()
             bks = planner_rollback.discover_all_batches(project_root, self._photo_root)
@@ -129,23 +136,43 @@ class RollbackTab(WorkflowTab):
                 self.list_backups.addItem(it)
                 self.lbl_rb_action.hide()
                 self.cmb_rb_action.hide()
-                return
-            for bk in bks:
-                prefix = "[Staging RAW] " if bk.get("kind") == "staging" else "[JPG Backup] "
-                lbl = f"{prefix}{bk['name']}  ({bk['file_count']} files, {logger.format_size(bk['total_bytes'])})"
-                it = QListWidgetItem(lbl)
-                it.setData(Qt.ItemDataRole.UserRole, {"path": str(bk["backup_dir"]), "kind": bk.get("kind", "jpg_backup")})
-                self.list_backups.addItem(it)
-            self.list_backups.setCurrentRow(0)
-            self._on_batch_selection_changed(0)
+                matched_row = -2
+            else:
+                for idx, bk in enumerate(bks):
+                    bpath = str(bk["backup_dir"])
+                    prefix = self._prefix_staging if bk.get("kind") == "staging" else self._prefix_jpg
+                    lbl = f"{prefix}{bk['name']}  ({bk['file_count']} {self._files_unit}, {logger.format_size(bk['total_bytes'])})"
+                    it = QListWidgetItem(lbl)
+                    it.setData(Qt.ItemDataRole.UserRole, {"path": bpath, "kind": bk.get("kind", "jpg_backup")})
+                    self.list_backups.addItem(it)
+                    if prev_path and bpath == prev_path:
+                        matched_row = idx
+                    elif matched_row < 0 and plan_dir and bpath == plan_dir:
+                        matched_row = idx
+                target_row = matched_row if matched_row >= 0 else 0
+                self.list_backups.setCurrentRow(target_row)
+                self._on_batch_selection_changed(target_row)
         finally:
             self._populating = False
+        if matched_row == -2 and self.plan is not None:
+            self.plan = None
+            self.stale = False
+            self.optionsChanged.emit()
+        elif self.plan is not None:
+            cur_meta = self._selected_batch_meta()
+            cur_path = str(cur_meta.get("path") or "") if cur_meta else ""
+            if not cur_path or Path(cur_path).resolve() != self.plan.backup_dir.resolve():
+                self.mark_stale()
+                self.optionsChanged.emit()
 
     def on_activated(self, project_root: Path, photo_root: Path | None = None) -> None:
         self.refresh_backup_list(project_root, photo_root)
 
     def retranslate(self, tr: Callable[..., str]) -> None:
         self._no_backups_text = tr("RbNoBackups")
+        self._prefix_staging = tr("RbPrefixStaging")
+        self._prefix_jpg = tr("RbPrefixJpg")
+        self._files_unit = tr("RbFilesUnit")
         self.lbl_rb_list.setText(tr("RbListLabel"))
         self.lbl_rb_action.setText(tr("RbActionLabel"))
         self.cmb_rb_action.setItemText(0, tr("RbActionRestoreStaging"))
@@ -234,7 +261,7 @@ class RollbackTab(WorkflowTab):
             exec_cnt = len(plan.entries)
         elif is_staging:
             sum_txt = tr("RbStagingRestoreSummary", plan.backup_dir.name, len(active_entries), logger.format_size(active_bytes))
-            btn_txt = tr("BtnExecRollback", len(active_entries))
+            btn_txt = tr("BtnExecRollbackStaging", len(active_entries))
             exec_cnt = len(active_entries)
         else:
             sum_txt = tr("RbSummaryText", plan.backup_dir.name, str(plan.target_root), len(plan.entries), logger.format_size(plan.total_bytes))
@@ -263,6 +290,8 @@ class RollbackTab(WorkflowTab):
         active_bytes = sum(e.size_bytes for e in active_entries)
         if is_purge:
             confirm = tr("ConfirmRollbackPurgeBody", len(active_entries), logger.format_size(active_bytes), plan.backup_dir.name)
+        elif plan.kind == "staging":
+            confirm = tr("ConfirmRollbackStagingBody", len(active_entries), logger.format_size(active_bytes))
         else:
             confirm = tr("ConfirmRollbackBody", len(active_entries), logger.format_size(active_bytes))
         rm_after = self.chk_rb_remove_after.isChecked()
@@ -274,6 +303,8 @@ class RollbackTab(WorkflowTab):
             done_cnt, fails = res
             if is_purge:
                 return tr_fn("StatusRollbackPurgeDone", done_cnt, len(fails))
+            if plan.kind == "staging":
+                return tr_fn("StatusRollbackStagingDone", done_cnt, len(fails))
             return tr_fn("StatusRollbackDone", done_cnt, len(fails))
 
         return ExecuteRequest(confirm, _job, _done_status, refresh_backups_after=True)

@@ -1,1 +1,1 @@
-"""Cross-platform desktop GUI & core package for RAW & JPG Photo Toolkit."""
+__version__ = "1.6.0"

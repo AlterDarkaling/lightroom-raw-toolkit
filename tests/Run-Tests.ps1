@@ -290,14 +290,14 @@ con.close()
     [IO.File]::WriteAllText(($e2eCat + '.lock'), '')
 
     # Run dry-run in Chinese first to verify -Lang zh and check no unformatted {0} tokens
-    $zhOut = (& $cleanScript -RootPath $e2ePhotos -ExifToolPath $resolvedEt -BeforeDate '2026-11-01' -PixCakeDbRoot 'NONE' -PixPrettyDbRoot 'NONE' -Lang zh -DryRun 6>&1 | Out-String)
+    $zhOut = (& $cleanScript -RootPath $e2ePhotos -CatalogPath $e2eCat -ExifToolPath $resolvedEt -BeforeDate '2026-11-01' -PixCakeDbRoot 'NONE' -PixPrettyDbRoot 'NONE' -Lang zh -DryRun 6>&1 | Out-String)
     Write-Host $zhOut
     Assert-True ($LASTEXITCODE -eq 0 -and ($zhOut -match '预览') -and ($zhOut -match '待删格式分布') -and ($zhOut -match '待处理文件预览') -and ($zhOut -match 'S01\.ARW') -and ($zhOut -notmatch '\{0\}')) 'Clean-RawToRecycleBin -Lang zh -DryRun shows format stats & top-10 file preview cleanly'
 
     # Run LIVE cleanup with relative path and -Lang en
     Push-Location $e2eRoot
     try {
-        & $cleanScript -RootPath '.\2026' -ExifToolPath $resolvedEt -BeforeDate '2026-11-01' -PixCakeDbRoot 'NONE' -PixPrettyDbRoot 'NONE' -Lang en -NoConfirm
+        & $cleanScript -RootPath '.\2026' -CatalogPath $e2eCat -ExifToolPath $resolvedEt -BeforeDate '2026-11-01' -PixCakeDbRoot 'NONE' -PixPrettyDbRoot 'NONE' -Lang en -NoConfirm
     } finally {
         Pop-Location
     }

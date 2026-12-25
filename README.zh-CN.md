@@ -2,13 +2,14 @@
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-一款通用、安全的 **RAW + JPG/HEIF** 摄影后期辅助工具（Windows）：先把无星老旧 RAW 移入**Windows 回收站**，也能把修图软件里的星标安全同步写入对应 JPG 照片——支持 **Lightroom、Capture One、Luminar Neo、Adobe Bridge / Camera Raw、索尼 IED、像素蛋糕、影像之匠** 等工作流，并明确标明各国产云修/加密软件的使用边界。
+一款通用、安全的 **Windows / macOS** 跨平台 **RAW + JPG/HEIF** 摄影后期辅助工具：把无星老旧 RAW 安全移入**系统回收站 / 废纸篓**或可撤销的 **`_ToDelete_Staging` 隔离区**，支持在软件内极速看图、A/B 对比并直接写 `0–5` 星 `.xmp`，也能把修图软件里的星标安全同步写入对应 JPG 照片——支持 **Lightroom、Capture One、Luminar Neo、Adobe Bridge / Camera Raw、索尼 IED、像素蛋糕、影像之匠** 等工作流，并明确标明各国产云修/加密软件的使用边界。
 
 ## 核心功能
 
-- **`[1]` 清理无星标 RAW 文件**：按日期或最近天数清理老旧无星 RAW（及伴随的 `.acr` 缓存）至 **Windows 回收站**，保留所有打星照片和对应 JPG/HEIF。
-- **`[2]` 将星标同步写入 JPG**：自动汇总修图软件数据库或同目录 RAW / `.xmp` 中的星标，安全写回对应 JPG（让 Windows 资源管理器和相册直接显示星级），或可选只写 `.xmp` 边车完全不改 JPG。
-- **`[3]` 一键回滚 JPG 原图备份**：如果写完后悔或触发了网盘重传，可从工具箱备份中一键无损还原原图和原修改时间。
+- **`[1]` 清理无星标 RAW 文件**：按日期或最近天数清理老旧无星 RAW（及安全的 `.acr` 缓存）至**系统回收站 / 废纸篓**或 **`_ToDelete_Staging` 隔离区**，自动保护打星、颜色标签（LR `.lrcat` / XMP `Label` / PM `ColorClass`）、已调色 XMP（`crs:HasSettings`/`HasCrop`）与同名 JPG/HEIF。支持兄妹目录 `RAW/`+`JPG/` 配对及可选混合目录孤立 RAW 清理。
+- **`[2]` 将星标同步写入 JPG**：自动汇总修图软件数据库或同目录 RAW / `.xmp` 中的星标，安全写回对应 JPG/HEIF（让资源管理器/访达和相册直接显示星级），或可选只写 `.xmp` 边车完全不改 JPG。
+- **`[3]` 一键还原与回滚**：支持从 `backups\` 无损还原原 JPG 及修改时间；也支持从 `_ToDelete_Staging` 隔离区按单张或整批还原 RAW（原位已有同名文件自动跳过），或复核无误后整批移入回收站。
+- **原生极速 RAW 预览与交互灯箱**：零子进程直读内嵌 JPEG（`.ARW`/`.CR2`/`.NEF`/`.DNG`/`.CR3`），带上限持久化 LRU 磁盘缓存、自适应瀑布网格、目录筛选芯片、文件名搜索、星标/孤立筛选、**A/B 分屏对比**（`C` / 锁定 `P`）、点击/滚轮 1:1 放大（`Z`）、异步 EXIF 栏（`I`）及 **`0–5` 星直接写 `.xmp`**（★1+ 自动保护不删）。
 
 ## 支持的软件与使用边界
 
@@ -39,22 +40,33 @@
 
 ### 方式 A：极简桌面端 GUI（跨平台 Windows / macOS，下载即用）
 
-内置现代暗房外观（自动跟随系统深浅、纯粹黑白与 5 种常见配色）、拖拽照片目录、直接看缩略图确认待删照片、按文件夹/单张取消勾选，以及定制暗房快门星标图标。
+内置 7 套统一主题（`跟随系统`、`极简日光`、`夜间暗房`、`纯白极简`、`纯黑极简`、`富士经典`、`暖调胶片`）、拖拽照片目录、原生极速 RAW 缩略图预览、搜索与星标/孤立筛选、A/B 对比灯箱、`0–5` 星直写 `.xmp`、隔离区暂存/还原、按文件夹或单张勾选，以及内置 ExifTool 支持。
+
+**快捷键（网格与灯箱通用）：**
+- `←/→/↑/↓`、`WASD`、`PageUp` / `PageDown`：切换上下张
+- `Space` / `X`：切换勾选状态
+- `Enter`：打开灯箱大图检查
+- `0–5`：写入 `.xmp` 星标（`1–5★` 自动保护 RAW 不被清理）
+- `Z`：1:1 放大/适应窗口（滚轮缩放、拖拽平移） · `C`：A/B 对比 · `P`：锁定 `B→A` · `I`：显示/隐藏 EXIF 栏
 
 1. **下载免安装独立包（推荐，无需配置 Python）**：
    - 前往 [GitHub Releases](https://github.com/AlterDarkaling/lightroom-raw-toolkit/releases) 下载对应平台包：
      - **Windows 绿色版**：下载 `LightroomRawToolkit-win-x64.zip` 解压后直接双击 **`LightroomRawToolkit.exe`**（已内置 ExifTool，开箱即用）
-     - **macOS 版**：下载 `LightroomRawToolkit-macos-*.dmg` 将 **`LightroomRawToolkit.app`** 拖入应用程序（已随包内嵌 ExifTool；若从源码运行可执行 `brew install exiftool`）
-2. **或从源码运行 / 本地构建**：
+     - **macOS 版（Apple Silicon `arm64`）**：下载 `LightroomRawToolkit-macos-arm64.dmg` 将 **`LightroomRawToolkit.app`** 拖入应用程序（已内嵌 ExifTool）。因当前发行包暂未进行开发者签名/公证，首次打开若被 Gatekeeper 拦截，可执行一次：
+       ```bash
+       xattr -dr com.apple.quarantine /Applications/LightroomRawToolkit.app
+       ```
+2. **或从源码运行 / 本地构建（需要 Python `3.10+`）**：
    ```bash
    pip install -r requirements-gui.txt
    ```
    - **Windows**：双击 **`Start-GUI.bat`**（或把照片目录拖到 `Start-GUI.bat` 上）
-   - **macOS**：双击 **`Start-GUI.command`**（或在终端运行 `python3 -m app.main`）
-   - 本地打包脚本：`scripts\Build-WindowsGui.ps1`（Windows）/ `bash scripts/build_macos_gui.sh`（macOS）
-3. 点击 **“1. 扫描并预览”** 查看分组统计与缩略图（双击缩略图可放大核对），确认无误后再点执行。
+   - **macOS**：双击 **`Start-GUI.command`**（或在终端运行 `python3 -m app.main`；若无内置 ExifTool 可选 `brew install exiftool`）
+   - 本地打包脚本（需先 `pip install pyinstaller`）：`scripts\Build-WindowsGui.ps1`（Windows）/ `bash scripts/build_macos_gui.sh`（macOS）
+3. 点击 **“1. 扫描并预览”** 查看分组统计与缩略图（双击或按 `Enter` 打开灯箱核对），确认无误后再点执行。
 
-> macOS 说明：Lightroom、Capture One、相机机身/XMP 元数据与系统废纸篓已完成跨平台适配；像素蛋糕、影像之匠、Luminar Neo 在 macOS 上的客户端目录为实验性兼容。
+> **macOS 说明**：Lightroom、Capture One、相机机身/XMP 元数据与系统废纸篓已完成跨平台适配；像素蛋糕、影像之匠、Luminar Neo 在 macOS 上的客户端目录为实验性兼容。
+> **CLI 差异说明**：Windows PowerShell 命令行版覆盖核心清理/同步/JPG 回滚；隔离区暂存还原、已调色 XMP 保护、颜色标签保护、兄妹目录 `RAW/`+`JPG/` 配对及 `0–5` 星打分功能位于桌面端 GUI。
 
 ### 方式 B：Windows 命令行菜单版
 
@@ -93,7 +105,10 @@
 # 从 backups\ 交互选择备份并回滚
 .\scripts\Rollback-JpgBackup.ps1
 
-# 运行隔离自动化测试（所有测试文件仅在 %TEMP% 中生成）
+# 运行 Python GUI 单元与冒烟测试（无头模式）
+QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests_py -v
+
+# 运行隔离自动化 PowerShell 测试（所有测试文件仅在 %TEMP% 中生成）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
 ```
 
@@ -101,4 +116,4 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\Run-Tests.ps1
 
 ## 开源协议
 
-[MIT License](LICENSE)
+[MIT License](LICENSE) · 随包分发的第三方组件许可证说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)（Qt6 LGPLv3、ExifTool、Strawberry Perl GPLv3、Pillow、Send2Trash）。

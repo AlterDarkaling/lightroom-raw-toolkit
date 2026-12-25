@@ -21,7 +21,7 @@ def _set_windows_app_id() -> None:
         import ctypes
 
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "com.lightroomrawtoolkit.app.1.3"
+            "com.lightroomrawtoolkit.app"
         )
     except Exception:
         pass

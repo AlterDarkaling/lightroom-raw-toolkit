@@ -149,14 +149,32 @@ def find_sibling_dirs(cur_dir: Path, target_kind: str) -> list[Path]:
 
 def is_network_or_unc_path(path: Path) -> bool:
     """Return True if path resides on a UNC share or network drive where Recycle Bin is unreliable."""
-    s = str(path)
-    if s.startswith("\\\\") or s.startswith("//"):
-        return True
+    raw = str(path)
+    try:
+        resolved = str(path.resolve())
+    except OSError:
+        resolved = raw
+    for s in (raw, resolved):
+        if s.startswith("\\\\") or s.startswith("//"):
+            return True
     if sys.platform == "win32":
-        drive, _ = os.path.splitdrive(s)
+        drive, _ = os.path.splitdrive(resolved)
         if drive and len(drive) == 2 and drive[1] == ":":
             try:
                 return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == 4  # DRIVE_REMOTE
             except Exception:
                 return False
+    elif sys.platform == "darwin" and resolved.startswith("/Volumes/"):
+        try:
+            import subprocess
+
+            vol_parts = Path(resolved).parts
+            if len(vol_parts) >= 3:
+                mount_pt = f"/Volumes/{vol_parts[2]}"
+                out = subprocess.run(["mount"], capture_output=True, text=True, timeout=2).stdout
+                for line in out.splitlines():
+                    if f" on {mount_pt} (" in line and any(t in line.lower() for t in ("smbfs", "afpfs", "nfs", "webdav")):
+                        return True
+        except Exception:
+            pass
     return False

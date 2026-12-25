@@ -95,7 +95,7 @@ if (-not $targetRoot -or -not (Test-Path -LiteralPath $targetRoot -PathType Cont
 $targetRoot = (Get-LongPath (Resolve-Path -LiteralPath $targetRoot).Path).TrimEnd('\', '/')
 
 $backupFiles = @(Get-ChildItem -LiteralPath $BackupDir -Recurse -File | Where-Object {
-    $_.Name -ine 'manifest.json' -and $_.Length -gt 0
+    $_.Name -ine 'manifest.json' -and $_.Length -gt 0 -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
 })
 if ($backupFiles.Count -eq 0) {
     Write-Host (T 'RbErrEmpty' @($BackupDir)) -ForegroundColor Yellow
@@ -162,15 +162,24 @@ if (-not $NoConfirm.IsPresent) {
     }
 }
 
+$targetPrefix = [IO.Path]::GetFullPath($targetRoot).TrimEnd('\', '/') + '\'
 $restored = 0
 $failed   = 0
 foreach ($src in $backupFiles) {
-    $rel = if ($src.FullName.StartsWith($BackupDir + '\', [StringComparison]::OrdinalIgnoreCase)) {
-        $src.FullName.Substring($BackupDir.Length + 1)
-    } else {
-        $src.Name
+    $srcFull = [IO.Path]::GetFullPath($src.FullName)
+    $bkPrefix = [IO.Path]::GetFullPath($BackupDir).TrimEnd('\', '/') + '\'
+    if (-not $srcFull.StartsWith($bkPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host (T 'RbFailItem' @($srcFull, 'Backup entry escapes backup directory')) -ForegroundColor Red
+        $failed++
+        continue
     }
-    $dst = Join-Path $targetRoot $rel
+    $rel = $srcFull.Substring($bkPrefix.Length)
+    $dst = [IO.Path]::GetFullPath((Join-Path $targetRoot $rel))
+    if (-not $dst.StartsWith($targetPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        Write-Host (T 'RbFailItem' @($dst, 'Target path escapes target root')) -ForegroundColor Red
+        $failed++
+        continue
+    }
     $dstDir = [IO.Path]::GetDirectoryName($dst)
     try {
         if (-not (Test-Path -LiteralPath $dstDir -PathType Container)) {

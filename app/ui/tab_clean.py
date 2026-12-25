@@ -93,13 +93,10 @@ class CleanTab(WorkflowTab):
         b1_lay.setContentsMargins(10, 8, 10, 9)
         b1_lay.setSpacing(7)
 
-        date_row = QHBoxLayout()
-        date_row.setSpacing(6)
+        b1_lay.addWidget(self.rad_clean_date)
         self.date_clean_cutoff = ModernDatePicker(self._block_date)
         self.date_clean_cutoff.setDate(QDate.currentDate().addDays(-30))
-        date_row.addWidget(self.rad_clean_date, stretch=1)
-        date_row.addWidget(self.date_clean_cutoff)
-        b1_lay.addLayout(date_row)
+        b1_lay.addWidget(self.date_clean_cutoff)
 
         preset_grid = QGridLayout()
         preset_grid.setContentsMargins(0, 0, 0, 0)
@@ -123,15 +120,12 @@ class CleanTab(WorkflowTab):
         b2_lay.setContentsMargins(10, 8, 10, 9)
         b2_lay.setSpacing(7)
 
-        rec_row = QHBoxLayout()
-        rec_row.setSpacing(6)
+        b2_lay.addWidget(self.rad_clean_recent)
         self.spin_clean_days = QSpinBox(self._block_recent)
         self.spin_clean_days.setRange(1, 3650)
         self.spin_clean_days.setValue(90)
-        self.spin_clean_days.setMinimumWidth(max(96, self.spin_clean_days.fontMetrics().horizontalAdvance("3650 天") + 38))
-        rec_row.addWidget(self.rad_clean_recent, stretch=1)
-        rec_row.addWidget(self.spin_clean_days)
-        b2_lay.addLayout(rec_row)
+        self.spin_clean_days.setMinimumWidth(max(112, self.spin_clean_days.fontMetrics().horizontalAdvance("3650 days") + 42))
+        b2_lay.addWidget(self.spin_clean_days)
 
         recent_grid = QGridLayout()
         recent_grid.setContentsMargins(0, 0, 0, 0)
@@ -272,7 +266,11 @@ class CleanTab(WorkflowTab):
         self.lbl_safety_title.setText(tr("SectionSafety"))
         self.rad_clean_date.setText(tr("CleanModeBeforeDate"))
         self.rad_clean_recent.setText(tr("CleanModeRecentDays"))
-        self.spin_clean_days.setSuffix(tr("DaysUnit"))
+        sfx = tr("DaysUnit")
+        self.spin_clean_days.setSuffix(sfx)
+        self.spin_clean_days.setMinimumWidth(
+            max(112, self.spin_clean_days.fontMetrics().horizontalAdvance(f"3650{sfx}") + 44)
+        )
         self.date_clean_cutoff.retranslate(tr("CalendarToday") == "今天", tr("CalendarToday"))
         self._sw_use_file_date.lbl_title.setText(tr("CleanUseFileDate"))
         self._sw_use_file_date.lbl_sub.setText(tr("CleanUseFileDateSub"))
@@ -336,8 +334,8 @@ class CleanTab(WorkflowTab):
 
         return _job
 
-    def set_plan(self, plan: CleanupPlan | None) -> None:
-        super().set_plan(plan)
+    def set_plan(self, plan: CleanupPlan | None, start_epoch: int | None = None) -> None:
+        super().set_plan(plan, start_epoch=start_epoch)
 
     def has_plan_lock(self) -> bool:
         return bool(self.plan and self.plan.has_active_lr_lock)
@@ -363,7 +361,10 @@ class CleanTab(WorkflowTab):
         if not self.plan:
             return False
         for it in self.plan.items:
-            it.checked = checked
+            if checked and it.star_rating >= 1:
+                it.checked = False
+            else:
+                it.checked = checked
         planner_clean.recalculate_cleanup_plan(self.plan)
         return True
 
@@ -378,7 +379,10 @@ class CleanTab(WorkflowTab):
         if not self.plan:
             return None
         p = Path(item_key)
-        exif_bridge.write_raw_xmp_rating(p, stars, exiftool_path=exiftool_path)
+        try:
+            exif_bridge.write_raw_xmp_rating(p, stars, exiftool_path=exiftool_path)
+        except Exception:
+            return None
         planner_clean.apply_item_star_rating(self.plan, p, stars)
         return max(0, min(5, int(stars)))
 
@@ -408,8 +412,9 @@ class CleanTab(WorkflowTab):
                 exec_count=0,
             )
 
+        sum_key = "CleanTargetCountStaging" if plan.cleanup_mode == "staging" else "CleanTargetCount"
         summary = tr(
-            "CleanTargetCount",
+            sum_key,
             plan.checked_target_count,
             logger.format_size(plan.checked_target_bytes),
             plan.kept_rated,
@@ -450,7 +455,7 @@ class CleanTab(WorkflowTab):
                 primary_path=it.raw_path,
                 companion_images=it.companion_images,
                 checked=it.checked,
-                checkable=True,
+                checkable=(it.star_rating < 1),
                 size_text=logger.format_size(it.size_bytes),
                 rating_text=f"★{it.star_rating}" if it.star_rating >= 1 else "0*",
                 status_text=tr("BadgeOrphan") if it.is_orphan_raw else ("RAW-only" if it.is_raw_only else ("+xmp" if it.delete_sidecars else "")),

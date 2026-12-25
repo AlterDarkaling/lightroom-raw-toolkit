@@ -4,7 +4,7 @@ import threading
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QGuiApplication, QPixmap
 from PySide6.QtWidgets import (
     QDialog,
     QFrame,
@@ -254,7 +254,12 @@ class LightboxDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.resize(940, 720)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(min(940, max(640, avail.width() - 60)), min(720, max(480, avail.height() - 60)))
+        else:
+            self.resize(940, 720)
         if parent is not None and hasattr(parent, "styleSheet") and parent.styleSheet():
             self.setStyleSheet(parent.styleSheet())
 
@@ -272,10 +277,13 @@ class LightboxDialog(QDialog):
         self._labels = labels or {}
 
         self._zoom_actual = False
+        self._zoom_hd_loaded = False
         self._compare_mode = False
         self._exif_visible = True
+        self._closed = False
         self._cur_bytes = image_bytes
         self._exif_cache: dict[int, str] = {}
+        self._exif_lock = threading.Lock()
         self._exif_gen = 0
 
         self._exifFetched.connect(self._on_exif_fetched)
@@ -403,6 +411,8 @@ class LightboxDialog(QDialog):
         self.btn_prev.setVisible(multi)
         self.btn_next.setVisible(multi)
         self.lbl_pos.setVisible(multi)
+        self.btn_prev.setEnabled(self._cur_index > 0)
+        self.btn_next.setEnabled(self._cur_index < self._items_count - 1)
 
         bar.addWidget(self.btn_prev)
         bar.addWidget(self.btn_next)
@@ -469,9 +479,10 @@ class LightboxDialog(QDialog):
             self._pane_a.render_view()
 
     def _request_exif_async(self, idx: int) -> None:
-        if self._load_exif_at_index is None:
+        if self._load_exif_at_index is None or self._closed:
             return
-        cached = self._exif_cache.get(idx)
+        with self._exif_lock:
+            cached = self._exif_cache.get(idx)
         if cached is not None:
             self._apply_exif_text(cached)
             return
@@ -480,18 +491,45 @@ class LightboxDialog(QDialog):
         fn = self._load_exif_at_index
 
         def _bg() -> None:
+            if self._closed:
+                return
             try:
                 txt = fn(idx) or ""
             except Exception:
                 txt = ""
-            self._exif_cache[idx] = txt
-            self._exifFetched.emit(gen, txt)
+            with self._exif_lock:
+                self._exif_cache[idx] = txt
+            if self._closed:
+                return
+            try:
+                import shiboken6
+
+                if not shiboken6.isValid(self):
+                    return
+            except Exception:
+                pass
+            try:
+                self._exifFetched.emit(gen, txt)
+            except RuntimeError:
+                pass
 
         threading.Thread(target=_bg, daemon=True).start()
 
     def _on_exif_fetched(self, gen: int, txt: str) -> None:
-        if gen == self._exif_gen:
+        if not self._closed and gen == self._exif_gen:
             self._apply_exif_text(txt)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._closed = True
+        super().closeEvent(event)
+
+    def reject(self) -> None:
+        self._closed = True
+        super().reject()
+
+    def accept(self) -> None:
+        self._closed = True
+        super().accept()
 
     def _apply_exif_text(self, txt: str) -> None:
         self.exif_lbl.setText(txt)
@@ -517,15 +555,34 @@ class LightboxDialog(QDialog):
         if self._compare_mode:
             self._pane_a.set_zoom_factor(target_z, anchor=(rx, ry), emit=False)
 
+    def _ensure_hd_loaded(self) -> None:
+        if self._zoom_hd_loaded or self._load_at_index is None:
+            return
+        self._zoom_hd_loaded = True
+        meta, img_bytes, checked, checkable = self._load_at_index(self._cur_index, 1800)
+        self.meta_lbl.setText(meta)
+        self._cur_bytes = img_bytes
+        self._checked = checked
+        self._checkable = checkable
+        self._sync_check_btn()
+        self._pane_b.set_image_bytes(img_bytes)
+        if self._compare_mode:
+            _ma, bytes_a, _ca, _cba = self._load_at_index(self._compare_a_index, 1800)
+            self._pane_a.set_image_bytes(bytes_a)
+
     def _on_a_synced(self, zf: float, cx: float, cy: float) -> None:
         self._zoom_actual = zf > 0.0
         self._sync_zoom_button()
+        if self._zoom_actual:
+            self._ensure_hd_loaded()
         if self._compare_mode:
             self._pane_b.apply_external_sync(zf, cx, cy)
 
     def _on_b_synced(self, zf: float, cx: float, cy: float) -> None:
         self._zoom_actual = zf > 0.0
         self._sync_zoom_button()
+        if self._zoom_actual:
+            self._ensure_hd_loaded()
         if self._compare_mode:
             self._pane_a.apply_external_sync(zf, cx, cy)
 
@@ -596,6 +653,7 @@ class LightboxDialog(QDialog):
         if nxt == self._cur_index:
             return
         self._cur_index = nxt
+        self._zoom_hd_loaded = self._zoom_actual
         max_sz = 1800 if self._zoom_actual else 720
         meta, img_bytes, checked, checkable = self._load_at_index(self._cur_index, max_sz)
         self.meta_lbl.setText(meta)
@@ -635,6 +693,8 @@ class LightboxDialog(QDialog):
         return super().eventFilter(obj, event)
 
     def _handle_key_event(self, event) -> bool:
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
+            return False
         k = event.key()
         if k in (Qt.Key.Key_Left, Qt.Key.Key_Up, Qt.Key.Key_A, Qt.Key.Key_W, Qt.Key.Key_PageUp):
             self.step(-1)

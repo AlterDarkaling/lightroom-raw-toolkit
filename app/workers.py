@@ -81,7 +81,20 @@ class ThumbTask(QRunnable):
         self.signals = signals
 
     def run(self) -> None:
-        res: ThumbnailResult = self.loader.load_thumbnail(
-            self.path, companion_paths=self.companions, max_size=self.max_size
-        )
-        self.signals.ready.emit(self.generation, str(self.path), res)
+        try:
+            res: ThumbnailResult = self.loader.load_thumbnail(
+                self.path, companion_paths=self.companions, max_size=self.max_size
+            )
+        except Exception:
+            return
+        try:
+            import shiboken6
+
+            if not shiboken6.isValid(self.signals):
+                return
+        except Exception:
+            pass
+        try:
+            self.signals.ready.emit(self.generation, str(self.path), res)
+        except RuntimeError:
+            pass

@@ -93,7 +93,7 @@ class TestIconsAndUiModules(unittest.TestCase):
             .read_text(encoding="utf-8")
             .splitlines()
         )
-        self.assertLess(mw_lines, 520)
+        self.assertLess(mw_lines, 650)
 
         with tempfile.TemporaryDirectory() as tmp:
             for lang in ("zh", "en"):

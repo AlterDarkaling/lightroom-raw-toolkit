@@ -963,8 +963,9 @@ function Get-FileRatingMap {
         $prevEap = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            [IO.File]::WriteAllLines($argFile, $slice, $utf8NoBom)
-            $json = (& $ExifTool -fast -q -charset filename=UTF8 -json -a -G1 -FileType -Rating -RatingPercent -StarRating -Pick -PickLabel -@ $argFile 2>$null) | Out-String
+            [string[]]$argLines = @('-charset', 'filename=UTF8', '-fast', '-q', '-json', '-a', '-G1', '-FileType', '-Rating', '-RatingPercent', '-StarRating', '-Pick', '-PickLabel', '--') + $slice
+            [IO.File]::WriteAllLines($argFile, $argLines, $utf8NoBom)
+            $json = (& $ExifTool -@ $argFile 2>$null) | Out-String
             if ($LASTEXITCODE -le 1 -and $json) {
                 $parsed = $json | ConvertFrom-Json
                 if ($parsed -isnot [System.Array]) { $parsed = @($parsed) }
@@ -1022,8 +1023,9 @@ function Get-RawRatingMap {
         $prevEap = $ErrorActionPreference
         try {
             $ErrorActionPreference = 'Continue'
-            [IO.File]::WriteAllLines($argFile, $slice, $utf8NoBom)
-            $json = (& $ExifTool -fast -q -charset filename=UTF8 -json -a -G1 -FileType -Rating -RatingPercent -StarRating -Pick -PickLabel -@ $argFile 2>$null) | Out-String
+            [string[]]$argLines = @('-charset', 'filename=UTF8', '-fast', '-q', '-json', '-a', '-G1', '-FileType', '-Rating', '-RatingPercent', '-StarRating', '-Pick', '-PickLabel', '--') + $slice
+            [IO.File]::WriteAllLines($argFile, $argLines, $utf8NoBom)
+            $json = (& $ExifTool -@ $argFile 2>$null) | Out-String
             if ($LASTEXITCODE -le 1 -and $json) {
                 $parsed = $json | ConvertFrom-Json
                 if ($parsed -isnot [System.Array]) { $parsed = @($parsed) }
@@ -1135,6 +1137,14 @@ function Get-CatalogRatingMap {
 
     try {
         $ErrorActionPreference = 'Continue'
+        if ($sqliteExe -and ($CatPath -match '[^\x00-\x7F]')) {
+            # Windows sqlite3.exe fails on non-ASCII paths via ANSI argv; prefer Python sqlite3.
+            $pyFallback = Resolve-PythonCliPath
+            if ($pyFallback) {
+                $sqliteExe = $null
+                $pyExe = $pyFallback
+            }
+        }
         if ($sqliteExe) {
             $tmpSql = $tmpScript + '.sql'
             $outSlash = $tmpOut.Replace('\', '/')
@@ -1166,7 +1176,9 @@ GROUP BY rf.absolutePath, fld.pathFromRoot, LOWER(f.baseName);
                 "import os, sqlite3, sys",
                 "cat = sys.argv[1]",
                 "outp = sys.argv[2]",
-                "uri = 'file:' + cat.replace('\\', '/')",
+                "p_slash = cat.replace('\\', '/')",
+                "for ch, enc in (('%', '%25'), ('?', '%3f'), ('#', '%23')): p_slash = p_slash.replace(ch, enc)",
+                "uri = ('file:////' + p_slash.lstrip('/')) if p_slash.startswith('//') else ('file:' + p_slash)",
                 "con = sqlite3.connect(uri + '?mode=ro', uri=True, timeout=5.0)",
                 "cur = con.cursor()",
                 "q = '''SELECT rf.absolutePath, fld.pathFromRoot, f.baseName,",
@@ -1252,6 +1264,14 @@ function Get-CaptureOneRatingMap {
 
     try {
         $ErrorActionPreference = 'Continue'
+        if ($sqliteExe -and ($CatPath -match '[^\x00-\x7F]')) {
+            # Windows sqlite3.exe fails on non-ASCII paths via ANSI argv; prefer Python sqlite3.
+            $pyFallback = Resolve-PythonCliPath
+            if ($pyFallback) {
+                $sqliteExe = $null
+                $pyExe = $pyFallback
+            }
+        }
         if ($sqliteExe) {
             $tmpSql = $tmpScript + '.sql'
             $outSlash = $tmpOut.Replace('\', '/')
@@ -1284,7 +1304,9 @@ GROUP BY p.Z_PK, LOWER(i.ZIMAGEFILENAME);
                 "cat = sys.argv[1]",
                 "outp = sys.argv[2]",
                 "cat_dir = sys.argv[3]",
-                "uri = 'file:' + cat.replace('\\', '/')",
+                "p_slash = cat.replace('\\', '/')",
+                "for ch, enc in (('%', '%25'), ('?', '%3f'), ('#', '%23')): p_slash = p_slash.replace(ch, enc)",
+                "uri = ('file:////' + p_slash.lstrip('/')) if p_slash.startswith('//') else ('file:' + p_slash)",
                 "con = sqlite3.connect(uri + '?mode=ro', uri=True, timeout=5.0)",
                 "cur = con.cursor()",
                 "q = '''SELECT COALESCE(p.ZWINROOT, ''), COALESCE(p.ZRELATIVEPATH, ''), i.ZIMAGEFILENAME,",

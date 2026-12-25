@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
+from xml.sax.saxutils import escape as xml_escape, unescape as xml_unescape
 
 from app.core.platform_paths import (
     COMPANION_IMAGE_EXTENSIONS,
@@ -22,12 +24,116 @@ from app.core.platform_paths import (
 RATING_PERCENT_MAP: dict[int, int] = {1: 1, 2: 25, 3: 50, 4: 75, 5: 99}
 
 
+_ALLOWED_ET_HOSTS = frozenset({"exiftool.org", "www.exiftool.org", "sourceforge.net", "downloads.sourceforge.net"})
+
+
 def subprocess_no_window_kwargs() -> dict[str, object]:
     """Suppress console window flashes when launching subprocesses from GUI on Windows."""
     if sys.platform == "win32":
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         return {"creationflags": flags}
     return {}
+
+
+def exiftool_env(exiftool_path: Path | None = None) -> dict[str, str]:
+    """Build subprocess environment ensuring relocatable PERL5LIB for bundled macOS/Linux ExifTool."""
+    env = os.environ.copy()
+    if os.name != "nt" and exiftool_path is not None:
+        lib_dir = Path(exiftool_path).resolve().parent / "lib"
+        if lib_dir.is_dir():
+            existing = env.get("PERL5LIB", "")
+            env["PERL5LIB"] = f"{lib_dir}{os.pathsep}{existing}" if existing else str(lib_dir)
+    return env
+
+
+def _format_argfile_path(path: Path) -> str:
+    """Format an absolute path safely for ExifTool -@ argfile."""
+    s = str(path.resolve()) if not path.is_absolute() else str(path)
+    if "\n" in s or "\r" in s:
+        raise ValueError(f"Unsupported newline in filename for ExifTool: {s!r}")
+    if s.startswith(("-", "#", " ", "\t")):
+        esc = s.replace("\\", "\\\\").replace("\t", "\\t")
+        return f"#[CSTR]{esc}"
+    return s
+
+
+def run_exiftool_stdin(
+    exiftool_path: Path,
+    options: list[str],
+    paths: list[Path],
+    timeout: float = 300.0,
+    cancel_flag: Callable[[], bool] | None = None,
+    binary_stdout: bool = False,
+) -> subprocess.CompletedProcess:
+    """Invoke ExifTool via UTF-8 stdin (-@ -) with -- separator and cancel polling."""
+    lines = ["-charset", "filename=UTF8", *options, "--"]
+    for p in paths:
+        lines.append(_format_argfile_path(p))
+    payload = ("\n".join(lines) + "\n").encode("utf-8")
+
+    proc = subprocess.Popen(
+        [str(exiftool_path), "-@", "-"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=exiftool_env(exiftool_path),
+        **subprocess_no_window_kwargs(),
+    )
+    import time as _time
+
+    deadline = _time.monotonic() + timeout
+    out_bytes = b""
+    err_bytes = b""
+    try:
+        assert proc.stdin is not None
+        try:
+            proc.stdin.write(payload)
+        except BrokenPipeError:
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+        if cancel_flag is None:
+            out_bytes, err_bytes = proc.communicate(timeout=timeout)
+        else:
+            # Poll with short slices so cancellation stops hung ExifTool immediately.
+            while True:
+                if cancel_flag():
+                    proc.kill()
+                    out_bytes, err_bytes = proc.communicate()
+                    raise InterruptedError("ExifTool cancelled")
+                rem = deadline - _time.monotonic()
+                if rem <= 0:
+                    proc.kill()
+                    proc.communicate()
+                    raise subprocess.TimeoutExpired(proc.args, timeout)
+                try:
+                    out_bytes, err_bytes = proc.communicate(timeout=min(0.15, rem))
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+    except Exception:
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+        raise
+
+    if binary_stdout:
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out_bytes, err_bytes)
+    return subprocess.CompletedProcess(
+        proc.args,
+        proc.returncode,
+        out_bytes.decode("utf-8", errors="replace"),
+        err_bytes.decode("utf-8", errors="replace"),
+    )
 
 
 def resolve_exiftool_path(project_root: Path, explicit_path: str | None = None) -> Path | None:
@@ -72,10 +178,52 @@ def resolve_exiftool_path(project_root: Path, explicit_path: str | None = None) 
     return None
 
 
+def _validate_et_download_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme.lower() != "https":
+        raise RuntimeError(f"Refusing non-HTTPS ExifTool download URL: {url}")
+    host = (parsed.hostname or "").lower()
+    if host not in _ALLOWED_ET_HOSTS and not host.endswith(".sourceforge.net"):
+        raise RuntimeError(f"Refusing untrusted ExifTool download host: {host}")
+    return url.strip()
+
+
+def _safe_extract_zip(zip_path: Path, extract_dir: Path) -> None:
+    """Extract ZIP members only if their resolved target remains strictly inside extract_dir."""
+    base = extract_dir.resolve()
+    base.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            member_path = (base / info.filename).resolve()
+            if not member_path.is_relative_to(base):
+                raise RuntimeError(f"Unsafe ZIP entry path rejected: {info.filename}")
+        zf.extractall(base)
+
+
+def _fetch_expected_sha256(filename: str) -> str | None:
+    """Look up official SHA-256 digest from exiftool.org/checksums.txt when published."""
+    try:
+        req = urllib.request.Request("https://exiftool.org/checksums.txt", headers={"User-Agent": "curl/8.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            txt = resp.read().decode("utf-8", errors="ignore")
+        fn_lower = filename.lower()
+        for line in txt.splitlines():
+            m = re.match(r"^\s*SHA2-256\(([^)]+)\)\s*=\s*([0-9a-fA-F]{64})\s*$", line)
+            if m and m.group(1).strip().lower() == fn_lower:
+                return m.group(2).lower()
+            m2 = re.match(r"^\s*([0-9a-fA-F]{64})\s+\*?(\S+)\s*$", line)
+            if m2 and Path(m2.group(2).strip()).name.lower() == fn_lower:
+                return m2.group(1).lower()
+    except Exception:
+        return None
+    return None
+
+
 def install_exiftool_windows(
     target_dir: Path,
     zip_path: Path | None = None,
     progress_cb: Callable[[str], None] | None = None,
+    expected_sha256: str | None = None,
 ) -> tuple[Path, str]:
     """Download/extract official Windows 64-bit ExifTool archive into target_dir."""
     target = Path(target_dir)
@@ -83,6 +231,7 @@ def install_exiftool_windows(
     with tempfile.TemporaryDirectory(prefix="lrt_et_inst_") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
         use_zip = zip_path
+        dl_name = ""
         if use_zip is None:
             if progress_cb:
                 progress_cb("Checking exiftool.org...")
@@ -91,18 +240,22 @@ def install_exiftool_windows(
                 req = urllib.request.Request("https://exiftool.org/", headers={"User-Agent": "Mozilla/5.0"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     html = resp.read().decode("utf-8", errors="ignore")
-                m = re.search(r'href="(https?://[^"]*exiftool[^"]*64\.zip[^"]*)"', html, re.IGNORECASE)
+                m = re.search(r'href="(https://[^"]*exiftool[^"]*64\.zip[^"]*)"', html, re.IGNORECASE)
                 if m:
-                    download_url = m.group(1)
+                    download_url = _validate_et_download_url(m.group(1))
             except Exception:
                 pass
             if not download_url:
                 req = urllib.request.Request("https://exiftool.org/ver.txt", headers={"User-Agent": "curl/8.0"})
                 with urllib.request.urlopen(req, timeout=20) as resp:
                     ver_str = resp.read().decode("utf-8", errors="ignore").strip()
-                if not ver_str:
-                    raise RuntimeError("Failed to read ExifTool version from exiftool.org")
+                if not ver_str or not re.match(r"^\d+(\.\d+)+$", ver_str):
+                    raise RuntimeError("Failed to read valid ExifTool version from exiftool.org")
                 download_url = f"https://sourceforge.net/projects/exiftool/files/exiftool-{ver_str}_64.zip/download"
+
+            download_url = _validate_et_download_url(download_url)
+            m_name = re.search(r"(exiftool-[0-9.]+_64\.zip)", download_url, re.IGNORECASE)
+            dl_name = m_name.group(1) if m_name else ""
 
             if progress_cb:
                 progress_cb(f"Downloading {download_url}")
@@ -110,14 +263,28 @@ def install_exiftool_windows(
             dl_req = urllib.request.Request(download_url, headers={"User-Agent": "curl/8.0"})
             with urllib.request.urlopen(dl_req, timeout=120) as resp, dl_zip.open("wb") as fh:
                 shutil.copyfileobj(resp, fh)
+            if dl_zip.stat().st_size < 102400 or dl_zip.read_bytes()[:2] != b"PK":
+                raise RuntimeError("Downloaded ExifTool file is not a valid ZIP archive")
+
+            want_sha = expected_sha256.lower() if expected_sha256 else (_fetch_expected_sha256(dl_name) if dl_name else None)
+            if not want_sha:
+                raise RuntimeError(f"Could not verify SHA-256 checksum for {dl_name or download_url}")
+            got_sha = hashlib.sha256(dl_zip.read_bytes()).hexdigest().lower()
+            if got_sha != want_sha:
+                raise RuntimeError(f"ExifTool SHA-256 mismatch: expected {want_sha}, got {got_sha}")
             use_zip = dl_zip
+        elif expected_sha256:
+            got_sha = hashlib.sha256(use_zip.read_bytes()).hexdigest().lower()
+            if got_sha != expected_sha256.lower():
+                raise RuntimeError(f"ExifTool SHA-256 mismatch: expected {expected_sha256}, got {got_sha}")
 
         if not use_zip.is_file():
             raise RuntimeError("ExifTool archive not found")
+        if use_zip.read_bytes()[:2] != b"PK":
+            raise RuntimeError("ExifTool archive is not a valid ZIP file")
 
         extract_dir = tmp_dir / "extract"
-        with zipfile.ZipFile(use_zip, "r") as zf:
-            zf.extractall(extract_dir)
+        _safe_extract_zip(use_zip, extract_dir)
 
         found_exe: Path | None = None
         for pattern in ("exiftool(-k).exe", "exiftool.exe"):
@@ -142,6 +309,7 @@ def install_exiftool_windows(
             capture_output=True,
             text=True,
             timeout=15,
+            env=exiftool_env(dest_exe),
             **subprocess_no_window_kwargs(),
         )
         version_str = proc.stdout.strip() if proc.returncode == 0 else "installed"
@@ -190,7 +358,7 @@ def parse_exiftool_rating_obj(
 
     best = 0
     for key, val in obj.items():
-        if re.search(r"(^|:)Label$", key, re.IGNORECASE):
+        if re.search(r"(^|:)(Label|ColorClass)$", key, re.IGNORECASE):
             if protect_color_labels:
                 vals = val if isinstance(val, list) else [val]
                 for v in vals:
@@ -254,22 +422,13 @@ def get_file_rating_map(
         if progress_cb:
             progress_cb(min(start + len(slice_paths), total), total)
 
-        arg_file: Path | None = None
         parsed: list[dict] | None = None
         try:
-            with tempfile.NamedTemporaryFile(
-                "w", encoding="utf-8", suffix=".txt", prefix="lrt_et_", delete=False
-            ) as fh:
-                arg_file = Path(fh.name)
-                fh.write("\n".join(str(p) for p in slice_paths) + "\n")
-
-            proc = subprocess.run(
+            proc = run_exiftool_stdin(
+                exiftool_path,
                 [
-                    str(exiftool_path),
                     "-fast",
                     "-q",
-                    "-charset",
-                    "filename=UTF8",
                     "-json",
                     "-a",
                     "-G1",
@@ -280,28 +439,21 @@ def get_file_rating_map(
                     "-Pick",
                     "-PickLabel",
                     "-Label",
+                    "-ColorClass",
                     "-HasSettings",
                     "-HasCrop",
-                    "-@",
-                    str(arg_file),
                 ],
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
+                slice_paths,
                 timeout=300,
-                **subprocess_no_window_kwargs(),
+                cancel_flag=cancel_flag,
             )
             if proc.returncode <= 1 and proc.stdout.strip():
                 loaded = json.loads(proc.stdout)
                 parsed = loaded if isinstance(loaded, list) else [loaded]
+        except InterruptedError:
+            break
         except Exception:
             parsed = None
-        finally:
-            if arg_file and arg_file.exists():
-                try:
-                    arg_file.unlink()
-                except OSError:
-                    pass
 
         count_ok = parsed is not None and len(parsed) == len(slice_paths)
         for idx, fp in enumerate(slice_paths):
@@ -334,7 +486,9 @@ def sidecar_belongs_to_raw(
     says_raw = False
     if raw_ext_bare and re.search(rf'SidecarForExtension="{re.escape(raw_ext_bare)}"', text, re.IGNORECASE):
         says_raw = True
-    if re.search(rf'RawFileName="{re.escape(raw_file)}"', text, re.IGNORECASE):
+    if re.search(rf'RawFileName="{re.escape(xml_escape(raw_file))}"', text, re.IGNORECASE) or re.search(
+        rf'RawFileName="{re.escape(raw_file)}"', text, re.IGNORECASE
+    ):
         says_raw = True
     for mime in allowed_mimes:
         if re.search(rf'dc:format="{re.escape(mime)}"', text, re.IGNORECASE) or re.search(
@@ -354,7 +508,7 @@ def sidecar_belongs_to_raw(
     if m and m.group(1).strip().lower() not in allowed_mimes:
         says_other = True
     m = re.search(r'RawFileName="([^"]+)"', text, re.IGNORECASE)
-    if m and not m.group(1).lower().endswith(raw_ext):
+    if m and not xml_unescape(m.group(1)).lower().endswith(raw_ext):
         says_other = True
 
     if says_other and not says_raw:
@@ -365,6 +519,10 @@ def sidecar_belongs_to_raw(
     base_lower = raw_path.stem.lower()
     for ext in COMPANION_IMAGE_EXTENSIONS:
         if (base_lower + ext) in folder_files_lower:
+            return False
+    # Multiple RAWs sharing the same stem (e.g. .ARW + .DNG) must not claim a generic .xmp.
+    for ext in DEFAULT_RAW_EXTENSIONS:
+        if ext != raw_ext and (base_lower + ext) in folder_files_lower:
             return False
     return True
 
@@ -392,7 +550,9 @@ def sidecar_belongs_to_companion(
     says_img = False
     if re.search(rf'SidecarForExtension="{ext_pat}"', text, re.IGNORECASE):
         says_img = True
-    if re.search(rf'RawFileName="{re.escape(img_file)}"', text, re.IGNORECASE):
+    if re.search(rf'RawFileName="{re.escape(xml_escape(img_file))}"', text, re.IGNORECASE) or re.search(
+        rf'RawFileName="{re.escape(img_file)}"', text, re.IGNORECASE
+    ):
         says_img = True
     for mime in allowed_mimes:
         if re.search(rf'dc:format="{re.escape(mime)}"', text, re.IGNORECASE) or re.search(
@@ -412,7 +572,7 @@ def sidecar_belongs_to_companion(
     if m and m.group(1).strip().lower() not in allowed_mimes:
         says_other = True
     m = re.search(r'RawFileName="([^"]+)"', text, re.IGNORECASE)
-    if m and not re.search(ext_end_pat, m.group(1), re.IGNORECASE):
+    if m and not re.search(ext_end_pat, xml_unescape(m.group(1)), re.IGNORECASE):
         says_other = True
 
     if says_other and not says_img:
@@ -460,44 +620,23 @@ def write_ratings_to_jpgs(
                 if cancel_flag and cancel_flag():
                     return failures
                 slice_paths = target_paths[start : start + batch_size]
-                arg_file: Path | None = None
                 try:
-                    with tempfile.NamedTemporaryFile(
-                        "w", encoding="utf-8", suffix=".txt", prefix="lrt_wr_", delete=False
-                    ) as fh:
-                        arg_file = Path(fh.name)
-                        fh.write("\n".join(str(p) for p in slice_paths) + "\n")
-
-                    proc = subprocess.run(
-                        [
-                            str(exiftool_path),
-                            "-P",
-                            "-overwrite_original",
-                            "-charset",
-                            "filename=UTF8",
-                            *tag_args,
-                            "-@",
-                            str(arg_file),
-                        ],
-                        capture_output=True,
-                        encoding="utf-8",
-                        errors="replace",
+                    proc = run_exiftool_stdin(
+                        exiftool_path,
+                        ["-P", "-overwrite_original", *tag_args],
+                        slice_paths,
                         timeout=300,
-                        **subprocess_no_window_kwargs(),
+                        cancel_flag=cancel_flag,
                     )
                     if proc.returncode != 0:
                         err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()
                         for p in slice_paths:
                             failures.append((p, err))
+                except InterruptedError:
+                    return failures
                 except Exception as exc:
                     for p in slice_paths:
                         failures.append((p, str(exc)))
-                finally:
-                    if arg_file and arg_file.exists():
-                        try:
-                            arg_file.unlink()
-                        except OSError:
-                            pass
                 done += len(slice_paths)
                 if progress_cb:
                     progress_cb(done, total)
@@ -510,21 +649,11 @@ def write_xmp_sidecar(
 ) -> None:
     """Create a fresh JPG-owned XMP sidecar or update Rating on an existing JPG-owned XMP."""
     if is_existing:
-        proc = subprocess.run(
-            [
-                str(exiftool_path),
-                "-P",
-                "-overwrite_original",
-                "-charset",
-                "filename=UTF8",
-                f"-XMP:Rating={rating}",
-                str(xmp_path),
-            ],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
+        proc = run_exiftool_stdin(
+            exiftool_path,
+            ["-P", "-overwrite_original", f"-XMP:Rating={rating}"],
+            [xmp_path],
             timeout=60,
-            **subprocess_no_window_kwargs(),
         )
         if proc.returncode != 0:
             raise RuntimeError((proc.stderr or proc.stdout or f"exit={proc.returncode}").strip())
@@ -573,39 +702,44 @@ def write_raw_xmp_rating(
     target_xmp = stem_xmp
     if stem_xmp.is_file():
         owns = sidecar_belongs_to_raw(stem_xmp, raw_path, folder_files_lower)
-        if owns is False:
+        if owns is False or owns is None:
             target_xmp = raw_ext_xmp
 
     if target_xmp.is_file():
         if exiftool_path is not None and exiftool_path.is_file():
-            proc = subprocess.run(
-                [
-                    str(exiftool_path),
-                    "-P",
-                    "-overwrite_original",
-                    "-charset",
-                    "filename=UTF8",
-                    f"-XMP:Rating={r}",
-                    str(target_xmp),
-                ],
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
+            proc = run_exiftool_stdin(
+                exiftool_path,
+                ["-P", "-overwrite_original", f"-XMP:Rating={r}"],
+                [target_xmp],
                 timeout=30,
-                **subprocess_no_window_kwargs(),
             )
             if proc.returncode == 0:
                 return target_xmp
             raise RuntimeError((proc.stderr or proc.stdout or f"exit={proc.returncode}").strip())
-        # Regex update fallback when ExifTool isn't provided
-        txt = target_xmp.read_text(encoding="utf-8", errors="replace")
+        # Regex update fallback when ExifTool isn't provided (preserve mtime and validate structure)
+        orig_stat = target_xmp.stat()
+        txt = target_xmp.read_text(encoding="utf-8")
         if re.search(r'xmp:Rating="[^"]*"', txt):
-            txt = re.sub(r'xmp:Rating="[^"]*"', f'xmp:Rating="{r}"', txt)
+            new_txt = re.sub(r'xmp:Rating="[^"]*"', f'xmp:Rating="{r}"', txt)
         elif re.search(r"<xmp:Rating>\s*[^<]*\s*</xmp:Rating>", txt):
-            txt = re.sub(r"<xmp:Rating>\s*[^<]*\s*</xmp:Rating>", f"<xmp:Rating>{r}</xmp:Rating>", txt)
+            new_txt = re.sub(r"<xmp:Rating>\s*[^<]*\s*</xmp:Rating>", f"<xmp:Rating>{r}</xmp:Rating>", txt)
+        elif re.search(r"<rdf:Description\b", txt):
+            if "xmlns:xmp=" not in txt:
+                new_txt = re.sub(
+                    r"(<rdf:Description\b[^>]*)(/?>)",
+                    rf'\1 xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="{r}"\2',
+                    txt,
+                    count=1,
+                )
+            else:
+                new_txt = re.sub(r"(<rdf:Description\b[^>]*)(/?>)", rf'\1 xmp:Rating="{r}"\2', txt, count=1)
         else:
-            txt = re.sub(r"(<rdf:Description\b[^>]*)(/?>)", rf'\1 xmp:Rating="{r}"\2', txt, count=1)
-        target_xmp.write_text(txt, encoding="utf-8")
+            raise RuntimeError(f"Unsupported XMP structure (missing rdf:Description): {target_xmp}")
+        target_xmp.write_text(new_txt, encoding="utf-8")
+        try:
+            os.utime(target_xmp, ns=(orig_stat.st_atime_ns, orig_stat.st_mtime_ns))
+        except OSError:
+            pass
         return target_xmp
 
     ext_l = raw_path.suffix.lower()

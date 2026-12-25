@@ -150,12 +150,19 @@ def _scan_tiff_ifds(fh, file_size: int) -> tuple[list[tuple[int, int]], int]:
 
 def _extract_cr3_prvw(fh, file_size: int) -> bytes | None:
     """Scan Canon CR3 ISO-BMFF top-level moov/uuid boxes for PRVW embedded JPEG."""
+    visited = 0
+    max_boxes = 4096
+
     def _walk(start: int, end: int, depth: int) -> bytes | None:
+        nonlocal visited
         if depth > 4:
             return None
         pos = start
         best: bytes | None = None
         while pos + 8 <= end:
+            visited += 1
+            if visited > max_boxes:
+                break
             hdr = _read_at(fh, pos, 16, file_size)
             if len(hdr) < 8:
                 break
@@ -218,9 +225,13 @@ def extract_embedded_jpeg_with_orientation(raw_path: Path) -> tuple[bytes, int] 
 
             best_large: bytes | None = None
             best_any: bytes | None = None
-            for off, length in candidates:
-                if length > 24 * 1024 * 1024:
-                    continue
+            # Deduplicate and cap candidates (largest first) to prevent amplification on malformed TIFFs.
+            deduped = sorted(
+                {(off, length) for off, length in candidates if 4096 <= length <= 24 * 1024 * 1024 and 0 <= off < file_size},
+                key=lambda item: item[1],
+                reverse=True,
+            )[:32]
+            for off, length in deduped:
                 probe = _read_at(fh, off, 3, file_size)
                 if probe != b"\xff\xd8\xff":
                     continue
@@ -232,6 +243,7 @@ def extract_embedded_jpeg_with_orientation(raw_path: Path) -> tuple[bytes, int] 
                     best_any = trimmed
                 if len(trimmed) >= 16384 and (best_large is None or len(trimmed) > len(best_large)):
                     best_large = trimmed
+                    break
 
             chosen = best_large or best_any
             if chosen is None:
@@ -257,7 +269,7 @@ def _fmt_exposure(val) -> str:
         if sec <= 0:
             return ""
         if sec >= 1.0:
-            return f"{sec:.1f}s".rstrip("0").rstrip(".") + "s" if "." in f"{sec:.1f}" else f"{sec:.0f}s"
+            return f"{sec:.1f}".rstrip("0").rstrip(".") + "s"
         recip = round(1.0 / sec)
         return f"1/{recip}s" if recip >= 2 else f"{sec:.2f}s"
     except Exception:
@@ -353,27 +365,16 @@ def read_exif_summary(
     if not summary and exiftool_path is not None:
         target = next((c for c in (*companion_paths, path) if c.is_file()), path)
         try:
-            proc = subprocess.run(
-                [
-                    str(exiftool_path),
-                    "-fast",
-                    "-q",
-                    "-T",
-                    "-ExposureTime",
-                    "-FNumber",
-                    "-ISO",
-                    "-FocalLength",
-                    "-Model",
-                    str(target),
-                ],
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
+            from app.core.exif_bridge import run_exiftool_stdin
+
+            proc = run_exiftool_stdin(
+                exiftool_path,
+                ["-fast", "-q", "-T", "-ExposureTime", "-FNumber", "-ISO", "-FocalLength", "-Model"],
+                [target],
                 timeout=8,
-                **subprocess_no_window_kwargs(),
             )
             if proc.returncode <= 1 and proc.stdout.strip():
-                cols = [c.strip() for c in proc.stdout.strip().split("\t")]
+                cols = [c.strip() for c in proc.stdout.rstrip("\r\n").split("\t")]
                 labels: list[str] = []
                 if len(cols) >= 1 and cols[0] not in ("", "-"):
                     labels.append(f"{cols[0]}s" if not cols[0].endswith("s") else cols[0])

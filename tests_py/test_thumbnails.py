@@ -74,7 +74,7 @@ class TestThumbnails(unittest.TestCase):
 
             loader = thumbnails.ThumbnailLoader(Path("exiftool.exe"), cache_dir=root / "cache")
             try:
-                with mock.patch("subprocess.run") as m_run:
+                with mock.patch("app.core.thumbnails.run_exiftool_stdin") as m_run:
                     m_run.return_value = subprocess.CompletedProcess(
                         args=[], returncode=0, stdout=fake_jpeg, stderr=b""
                     )

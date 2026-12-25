@@ -1,6 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -8,11 +9,32 @@ from PyInstaller.utils.hooks import collect_data_files
 
 ROOT = Path(SPECPATH).resolve().parent
 
+def _resolve_app_version() -> str:
+    default_ver = "1.6.0"
+    init_py = ROOT / "app" / "__init__.py"
+    if init_py.is_file():
+        m = re.search(r'__version__\s*=\s*"([^"]+)"', init_py.read_text(encoding="utf-8"))
+        if m:
+            default_ver = m.group(1)
+    env_ver = os.environ.get("LRT_VERSION", "").lstrip("vV").strip()
+    return env_ver if re.match(r"^\d+(\.\d+){1,2}$", env_ver) else default_ver
+
+APP_VERSION = _resolve_app_version()
+
 datas = [(str(ROOT / "app" / "assets"), "app/assets")]
+for doc_name in ("LICENSE", "THIRD_PARTY_LICENSES.md"):
+    doc_p = ROOT / doc_name
+    if doc_p.is_file():
+        datas.append((str(doc_p), "."))
+
 if sys.platform == "win32" and (ROOT / "tools" / "exiftool.exe").is_file():
-    datas.append((str(ROOT / "tools"), "tools"))
+    datas.append((str(ROOT / "tools" / "exiftool.exe"), "tools"))
+    if (ROOT / "tools" / "exiftool_files").is_dir():
+        datas.append((str(ROOT / "tools" / "exiftool_files"), "tools/exiftool_files"))
 elif sys.platform == "darwin" and (ROOT / "tools" / "exiftool").is_file():
-    datas.append((str(ROOT / "tools"), "tools"))
+    datas.append((str(ROOT / "tools" / "exiftool"), "tools"))
+    if (ROOT / "tools" / "lib").is_dir():
+        datas.append((str(ROOT / "tools" / "lib"), "tools/lib"))
 
 # Ensure send2trash / PIL don't miss runtime resources if any
 datas += collect_data_files("send2trash")
@@ -35,6 +57,18 @@ excludes = [
     "numpy",
     "scipy",
     "pandas",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.QtQuickWidgets",
+    "PySide6.QtPdf",
+    "PySide6.QtNetwork",
+    "PySide6.QtOpenGL",
+    "PySide6.QtOpenGLWidgets",
+    "PySide6.QtSvg",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
+    "PySide6.QtXml",
+    "PySide6.QtVirtualKeyboard",
 ]
 
 icon_path = None
@@ -96,8 +130,8 @@ if sys.platform == "darwin":
         bundle_identifier="com.lightroomrawtoolkit.app",
         info_plist={
             "CFBundleDisplayName": "RAW & JPG Photo Toolkit",
-            "CFBundleShortVersionString": os.environ.get("LRT_VERSION", "1.3.1").lstrip("vV"),
-            "CFBundleVersion": os.environ.get("LRT_VERSION", "1.3.1").lstrip("vV"),
+            "CFBundleShortVersionString": APP_VERSION,
+            "CFBundleVersion": APP_VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
         },

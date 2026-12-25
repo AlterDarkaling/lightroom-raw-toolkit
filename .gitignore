@@ -7,7 +7,11 @@ config.local.json
 # Third-party binaries (users place them locally in tools/)
 tools/exiftool.exe
 tools/exiftool_files/
+tools/exiftool
+tools/lib/
 tools/sqlite3.exe
+_ToDelete_Staging/
+.superpowers/
 
 # Lightroom catalogs & backups
 *.lrcat
@@ -20,10 +24,13 @@ tools/sqlite3.exe
 .DS_Store
 Thumbs.db
 desktop.ini
+*.dmg
 
 # Python / GUI build
 __pycache__/
 *.pyc
 .pytest_cache/
+.venv/
+venv/
 dist/
 build/

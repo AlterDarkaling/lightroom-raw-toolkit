@@ -44,10 +44,14 @@ class AdvancedDrawer(QWidget):
         lay.addWidget(self.btn_toggle)
 
         self.content = QWidget(self)
-        form = QFormLayout(self.content)
+        form = QVBoxLayout(self.content)
         form.setContentsMargins(6, 4, 6, 4)
+        form.setSpacing(6)
 
+        self.lbl_adv_catalog = QLabel(self.content)
+        form.addWidget(self.lbl_adv_catalog)
         cat_row = QHBoxLayout()
+        cat_row.setSpacing(5)
         self.txt_catalog_path = QLineEdit(self.content)
         self.btn_catalog_browse = QPushButton("...", self.content)
         self.btn_catalog_browse.setFixedWidth(32)
@@ -57,21 +61,21 @@ class AdvancedDrawer(QWidget):
         cat_row.addWidget(self.txt_catalog_path, stretch=1)
         cat_row.addWidget(self.btn_catalog_browse)
         cat_row.addWidget(self.btn_catalog_clear)
-        self.lbl_adv_catalog = QLabel(self.content)
-        form.addRow(self.lbl_adv_catalog, cat_row)
+        form.addLayout(cat_row)
 
         self._sw_no_catalog = SwitchRow(self.content)
         self._sw_no_catalog.lbl_sub.hide()
         self.chk_no_catalog = self._sw_no_catalog.switch
-        form.addRow("", self._sw_no_catalog)
+        form.addWidget(self._sw_no_catalog)
 
         self.lbl_adv_exts = QLabel(self.content)
+        form.addWidget(self.lbl_adv_exts)
         self.txt_extra_exts = QLineEdit(self.content)
-        form.addRow(self.lbl_adv_exts, self.txt_extra_exts)
+        form.addWidget(self.txt_extra_exts)
 
         self._sw_pair_siblings = SwitchRow(self.content)
         self.chk_pair_siblings = self._sw_pair_siblings.switch
-        form.addRow("", self._sw_pair_siblings)
+        form.addWidget(self._sw_pair_siblings)
 
         self.content.hide()
         lay.addWidget(self.content)
@@ -101,7 +105,6 @@ class AdvancedDrawer(QWidget):
         )
         if chosen:
             self.txt_catalog_path.setText(chosen)
-            self.catalogChanged.emit()
 
     def explicit_catalog(self) -> Path | None:
         txt = self.txt_catalog_path.text().strip()

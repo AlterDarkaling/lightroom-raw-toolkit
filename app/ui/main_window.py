@@ -126,7 +126,7 @@ class MainWindow(QMainWindow):
         side_host_lay.addWidget(adv_sep)
 
         self.advanced_drawer = AdvancedDrawer(lambda: self.photo_root, parent=side_host)
-        self.advanced_drawer.catalogChanged.connect(self._mark_catalog_tabs_stale)
+        self.advanced_drawer.catalogChanged.connect(self._on_catalog_changed)
         self.advanced_drawer.optionsChanged.connect(self._mark_catalog_tabs_stale)
         self.advanced_drawer.noCatalogToggled.connect(lambda _v: self._update_lock_and_exec_state())
         side_host_lay.addWidget(self.advanced_drawer)
@@ -263,8 +263,22 @@ class MainWindow(QMainWindow):
             self.tab_widget.setTabIcon(i, icons.load_ui_icon(name, tab_tone))
         scan_tone = "dark" if spec.accent_fg.upper() != "#FFFFFF" else "white"
         self.scan_btn.setIcon(icons.load_ui_icon("search", scan_tone))
-        self.exec_btn.setIcon(icons.load_ui_icon("trash", "white"))
+        self._sync_exec_btn_style()
         self.header_bar.set_env_status(self.exiftool_path, self._discovered_sources)
+
+    def _sync_exec_btn_style(self) -> None:
+        tab = self._current_tab()
+        if tab is self.clean_tab:
+            self.exec_btn.setObjectName("DangerBtn")
+            self.exec_btn.setIcon(icons.load_ui_icon("trash", "white"))
+        elif tab is self.sync_tab:
+            self.exec_btn.setObjectName("PrimaryBtn")
+            self.exec_btn.setIcon(icons.load_ui_icon("star", "white"))
+        else:
+            self.exec_btn.setObjectName("PrimaryBtn")
+            self.exec_btn.setIcon(icons.load_ui_icon("undo", "white"))
+        self.exec_btn.style().unpolish(self.exec_btn)
+        self.exec_btn.style().polish(self.exec_btn)
 
     def _on_theme_changed(self, theme_id: str) -> None:
         self.theme_id = theme_id
@@ -290,9 +304,14 @@ class MainWindow(QMainWindow):
         self.scan_btn.setText(self._tr("BtnScanPreview"))
         self.cancel_btn.setText(self._tr("BtnCancelOp"))
         self.header_bar.set_env_status(self.exiftool_path, self._discovered_sources)
-        self._refresh_summary_and_exec_button()
-        if not self._worker or not self._worker.isRunning():
-            self.status_label.setText(self._tr("StatusIdle"))
+        self.rollback_tab.refresh_backup_list(self.project_root, self.photo_root)
+        cur = self._current_tab()
+        if cur.plan is not None:
+            self._render_tab_preview(cur)
+        else:
+            self._refresh_summary_and_exec_button()
+            if not self._worker or not self._worker.isRunning():
+                self.status_label.setText(self._tr("StatusIdle"))
 
     def toggle_language(self) -> None:
         self.lang = "en" if self.lang == "zh" else "zh"
@@ -327,6 +346,10 @@ class MainWindow(QMainWindow):
         self.rollback_tab.refresh_backup_list(self.project_root, new_root)
         self._refresh_env_and_dbs()
 
+    def _on_catalog_changed(self) -> None:
+        self._mark_catalog_tabs_stale()
+        self._refresh_env_and_dbs()
+
     def _mark_catalog_tabs_stale(self) -> None:
         for tab in self._tabs:
             if tab.supports_catalog_lock:
@@ -339,6 +362,8 @@ class MainWindow(QMainWindow):
 
     def _on_tab_changed(self, _idx: int) -> None:
         tab = self._current_tab()
+        self.preview_panel.reset_filters()
+        self._sync_exec_btn_style()
         tab.on_activated(self.project_root, self.photo_root)
         self._render_tab_preview(tab)
 
@@ -382,8 +407,8 @@ class MainWindow(QMainWindow):
         self.exec_btn.setText(snap.exec_button_text)
         self._update_lock_and_exec_state()
 
-    def _set_tab_plan(self, tab: WorkflowTab, plan) -> None:
-        tab.set_plan(plan)
+    def _set_tab_plan(self, tab: WorkflowTab, plan, start_epoch: int | None = None) -> None:
+        tab.set_plan(plan, start_epoch=start_epoch)
         if self._current_tab() is tab:
             self._render_tab_preview(tab)
         else:
@@ -444,7 +469,8 @@ class MainWindow(QMainWindow):
         )
         job = tab.build_scan_job(ctx)
         if job is not None:
-            self._run_worker(job, lambda plan, t=tab: self._set_tab_plan(t, plan))
+            start_epoch = tab.options_epoch
+            self._run_worker(job, lambda plan, t=tab, ep=start_epoch: self._set_tab_plan(t, plan, ep), status_key="StatusScanning")
 
     def _on_exec_clicked(self) -> None:
         tab = self._current_tab()
@@ -464,9 +490,9 @@ class MainWindow(QMainWindow):
                 self.rollback_tab.refresh_backup_list(self.project_root, self.photo_root)
             self._update_lock_and_exec_state()
 
-        self._run_worker(req.job_fn, _done)
+        self._run_worker(req.job_fn, _done, status_key="StatusRunning")
 
-    def _run_worker(self, job_fn, on_done) -> None:
+    def _run_worker(self, job_fn, on_done, status_key: str = "StatusScanning") -> None:
         if self._worker and self._worker.isRunning():
             return
         self.scan_btn.setEnabled(False)
@@ -475,22 +501,28 @@ class MainWindow(QMainWindow):
         self.cancel_btn.show()
         self.progress_bar.setRange(0, 0)
         self.progress_bar.show()
-        self.status_label.setText(self._tr("StatusScanning"))
+        self.status_label.setText(self._tr(status_key))
         w = TaskWorker(job_fn, self)
         self._worker = w
         w.progress.connect(self._on_worker_progress)
         w.succeeded.connect(lambda res: self._on_worker_success(res, on_done))
         w.failed.connect(self._on_worker_failed)
         w.cancelled.connect(self._on_worker_cancelled)
+        w.finished.connect(w.deleteLater)
         w.start()
 
     def _on_worker_progress(self, done: int, total: int) -> None:
+        if self._closing:
+            return
         if total > 0:
             self.progress_bar.setRange(0, total)
             self.progress_bar.setValue(done)
             self.status_label.setText(self._tr("StatusProgressCount", done, total))
 
     def _finish_worker_ui(self) -> None:
+        self._worker = None
+        if self._closing:
+            return
         self.scan_btn.setEnabled(True)
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.hide()
@@ -500,16 +532,19 @@ class MainWindow(QMainWindow):
 
     def _on_worker_success(self, res, on_done) -> None:
         self._finish_worker_ui()
-        on_done(res)
+        if not self._closing:
+            on_done(res)
 
     def _on_worker_failed(self, msg: str) -> None:
         self._finish_worker_ui()
-        self.status_label.setText(msg)
-        QMessageBox.critical(self, self._tr("ErrOpTitle"), msg)
+        if not self._closing:
+            self.status_label.setText(msg)
+            QMessageBox.critical(self, self._tr("ErrOpTitle"), msg)
 
     def _on_worker_cancelled(self) -> None:
         self._finish_worker_ui()
-        self.status_label.setText(self._tr("StatusCancelled"))
+        if not self._closing:
+            self.status_label.setText(self._tr("StatusCancelled"))
 
     def _on_cancel_clicked(self) -> None:
         if self._worker and self._worker.isRunning():

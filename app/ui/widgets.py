@@ -321,7 +321,7 @@ class ModernCalendarPopup(QFrame):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setObjectName("CalendarPopup")
         self.setAutoFillBackground(True)
-        self.setFixedWidth(286)
+        self.setMinimumWidth(292)
 
         self._is_zh = True
         self._today_label = "今天"
@@ -516,7 +516,8 @@ class ModernDatePicker(QFrame):
 
     def changeEvent(self, event) -> None:  # noqa: N802
         super().changeEvent(event)
-        self._update_min_width()
+        if event.type() in (event.Type.FontChange, event.Type.StyleChange):
+            self._update_min_width()
 
     def date(self) -> QDate:
         return QDate(self._date)

@@ -49,12 +49,20 @@ if (-not $SkipExifToolInstall -and -not (Test-Path (Join-Path $rootDir 'tools\ex
 }
 
 Write-Host "=== 1. Verifying Icon Assets ==="
-& $PythonExe -m app.ui.icons
-if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
+if (-not (Test-Path (Join-Path $rootDir 'app\assets\app_icon.ico')) -or -not (Test-Path (Join-Path $rootDir 'app\assets\app_icon.png'))) {
+    & $PythonExe -m app.ui.icons
+    if ($LASTEXITCODE -ne 0) { throw "Icon generation failed" }
+}
+
+if (-not $SkipExifToolInstall -and -not (Test-Path (Join-Path $rootDir 'tools\exiftool.exe'))) {
+    throw "Expected bundled ExifTool missing at tools\exiftool.exe"
+}
 
 Write-Host "=== 2. Building Portable Bundle via PyInstaller ==="
+$ErrorActionPreference = 'Stop'
 if (Test-Path (Join-Path $rootDir 'build')) { Remove-Item (Join-Path $rootDir 'build') -Recurse -Force }
 if (Test-Path (Join-Path $rootDir 'dist')) { Remove-Item (Join-Path $rootDir 'dist') -Recurse -Force }
+$ErrorActionPreference = 'Continue'
 
 & $PythonExe -m PyInstaller --clean --noconfirm (Join-Path $rootDir 'packaging\LightroomRawToolkit.spec')
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed" }
@@ -70,6 +78,7 @@ $env:QT_QPA_PLATFORM = 'offscreen'
 if ($LASTEXITCODE -ne 0) { throw "Built executable offline-self-test failed with code $LASTEXITCODE" }
 
 Write-Host "=== 4. Creating Portable Zip ==="
+$ErrorActionPreference = 'Stop'
 $zipPath = Join-Path $rootDir 'dist\LightroomRawToolkit-win-x64.zip'
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 Compress-Archive -Path (Join-Path $rootDir 'dist\LightroomRawToolkit') -DestinationPath $zipPath -CompressionLevel Optimal

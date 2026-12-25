@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -344,7 +345,7 @@ class JustifiedRowDelegate(QStyledItemDelegate):
                     painter.setBrush(QColor(spec.accent))
                     painter.drawEllipse(badge)
                     chk_pen = QPen(
-                        QColor("#FFFFFF"),
+                        QColor(spec.accent_fg),
                         1.85,
                         Qt.PenStyle.SolidLine,
                         Qt.PenCapStyle.RoundCap,
@@ -452,6 +453,7 @@ class JustifiedGalleryView(QListView):
 
     entryClicked = Signal(int)
     entryDoubleClicked = Signal(int)
+    entryInspectRequested = Signal(int)
     entryRated = Signal(int, int)
     visibleRangeInvalidated = Signal()
 
@@ -667,6 +669,9 @@ class JustifiedGalleryView(QListView):
         if not self._entries:
             super().keyPressEvent(event)
             return
+        if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
+            super().keyPressEvent(event)
+            return
         k = event.key()
         cur = self._focused_idx if 0 <= self._focused_idx < len(self._entries) else 0
         if k in (Qt.Key.Key_Left, Qt.Key.Key_A):
@@ -698,7 +703,7 @@ class JustifiedGalleryView(QListView):
             return
         if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._set_focused_idx(cur)
-            self.entryDoubleClicked.emit(cur)
+            self.entryInspectRequested.emit(cur)
             return
         if Qt.Key.Key_0 <= k <= Qt.Key.Key_5:
             self._set_focused_idx(cur)
@@ -751,6 +756,7 @@ class PreviewPanel(QWidget):
         self._preview_gen = 0
         self._populating = False
         self._thumb_items_by_path: dict[str, _ThumbEntry] = {}
+        self._pixmap_lru: OrderedDict[str, _ThumbEntry] = OrderedDict()
         self._all_entries: list[_ThumbEntry] = []
         self._all_rows_by_key: dict[str, PreviewItemRow] = {}
         self._thumb_specs: list[tuple[Path, tuple[Path, ...]]] = []
@@ -780,22 +786,23 @@ class PreviewPanel(QWidget):
 
         controls_bar = QWidget(self)
         controls_bar.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        head_row = QHBoxLayout(controls_bar)
+        ctrl_col = QVBoxLayout(controls_bar)
+        ctrl_col.setContentsMargins(0, 0, 0, 0)
+        ctrl_col.setSpacing(6)
+        head_row = QHBoxLayout()
         head_row.setContentsMargins(0, 0, 0, 0)
         head_row.setSpacing(6)
 
         self.cmb_filter = QComboBox(controls_bar)
         self.cmb_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_filter.setMinimumContentsLength(7)
-        self.cmb_filter.setMaximumWidth(132)
+        self.cmb_filter.setMinimumContentsLength(10)
         for fk in ("all", "checked", "unchecked", "orphan", "rated", "unrated"):
             self.cmb_filter.addItem("", fk)
         self.cmb_filter.currentIndexChanged.connect(lambda _i: self._apply_filters_and_sort())
 
         self.cmb_sort = QComboBox(controls_bar)
         self.cmb_sort.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.cmb_sort.setMinimumContentsLength(7)
-        self.cmb_sort.setMaximumWidth(120)
+        self.cmb_sort.setMinimumContentsLength(9)
         for sk in ("default", "name", "size_desc"):
             self.cmb_sort.addItem("", sk)
         self.cmb_sort.currentIndexChanged.connect(lambda _i: self._apply_filters_and_sort())
@@ -811,10 +818,12 @@ class PreviewPanel(QWidget):
         self.btn_view_grid.setIconSize(QSize(13, 13))
         self.btn_view_grid.setCheckable(True)
         self.btn_view_grid.setChecked(True)
+        self.btn_view_grid.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_view_list = QPushButton(controls_bar)
         self.btn_view_list.setObjectName("ViewListBtn")
         self.btn_view_list.setIconSize(QSize(13, 13))
         self.btn_view_list.setCheckable(True)
+        self.btn_view_list.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_view_grid.clicked.connect(lambda: self._switch_preview_mode(0))
         self.btn_view_list.clicked.connect(lambda: self._switch_preview_mode(1))
 
@@ -825,18 +834,27 @@ class PreviewPanel(QWidget):
 
         self.btn_select_all = QPushButton(controls_bar)
         self.btn_select_all.setObjectName("GhostBtn")
+        self.btn_select_all.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_unselect_all = QPushButton(controls_bar)
         self.btn_unselect_all.setObjectName("GhostBtn")
+        self.btn_unselect_all.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_select_all.clicked.connect(lambda: self._emit_select_scope(True))
         self.btn_unselect_all.clicked.connect(lambda: self._emit_select_scope(False))
 
-        head_row.addWidget(self.cmb_filter)
-        head_row.addWidget(self.cmb_sort)
-        head_row.addStretch(1)
-        head_row.addWidget(self.zoom_slider)
-        head_row.addLayout(view_toggle)
-        head_row.addWidget(self.btn_select_all)
-        head_row.addWidget(self.btn_unselect_all)
+        # Split into balanced flex layout so buttons never crush at 840px / 150% DPI.
+        head_row.addWidget(self.cmb_filter, stretch=1)
+        head_row.addWidget(self.cmb_sort, stretch=1)
+        head_row.addStretch(0)
+        row2 = QHBoxLayout()
+        row2.setContentsMargins(0, 0, 0, 0)
+        row2.setSpacing(6)
+        row2.addWidget(self.zoom_slider)
+        row2.addStretch(1)
+        row2.addLayout(view_toggle)
+        row2.addWidget(self.btn_select_all)
+        row2.addWidget(self.btn_unselect_all)
+        ctrl_col.addLayout(head_row)
+        ctrl_col.addLayout(row2)
         lay.addWidget(controls_bar)
 
         self.warnings_label = QLabel(self)
@@ -891,13 +909,16 @@ class PreviewPanel(QWidget):
         self.folder_table.setAlternatingRowColors(True)
         self.folder_table.setShowGrid(False)
         self.folder_table.verticalHeader().setVisible(False)
-        self.folder_table.verticalHeader().setDefaultSectionSize(26)
+        self.folder_table.verticalHeader().setDefaultSectionSize(
+            max(26, self.folder_table.fontMetrics().height() + 10)
+        )
         self.folder_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.folder_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         fhdr = self.folder_table.horizontalHeader()
         fhdr.setMinimumSectionSize(56)
         fhdr.setStretchLastSection(False)
-        fhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        fhdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.folder_table.setColumnWidth(0, 170)
         for col in (1, 2, 3, 4):
             fhdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.folder_table.itemChanged.connect(self._on_folder_item_changed)
@@ -909,6 +930,7 @@ class PreviewPanel(QWidget):
         self.thumb_list.set_target_row_height(156)
         self.thumb_list.entryClicked.connect(self._on_thumb_entry_clicked)
         self.thumb_list.entryDoubleClicked.connect(self._on_thumb_entry_double_clicked)
+        self.thumb_list.entryInspectRequested.connect(self._on_thumb_entry_inspect)
         self.thumb_list.entryRated.connect(self._on_thumb_entry_rated)
         self.thumb_list.visibleRangeInvalidated.connect(self._enqueue_visible_thumbs)
         self.thumb_list.verticalScrollBar().valueChanged.connect(lambda _v: self._enqueue_visible_thumbs())
@@ -918,10 +940,15 @@ class PreviewPanel(QWidget):
         self.item_table.setAlternatingRowColors(True)
         self.item_table.setShowGrid(False)
         self.item_table.verticalHeader().setVisible(False)
+        self.item_table.verticalHeader().setDefaultSectionSize(
+            max(26, self.item_table.fontMetrics().height() + 10)
+        )
         self.item_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.item_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         ihdr = self.item_table.horizontalHeader()
-        ihdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        ihdr.setMinimumSectionSize(56)
+        ihdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self.item_table.setColumnWidth(0, 210)
         for col in (1, 2, 3, 4):
             ihdr.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         self.item_table.itemChanged.connect(self._on_table_item_changed)
@@ -1002,7 +1029,23 @@ class PreviewPanel(QWidget):
         if idx == 0:
             self._enqueue_visible_thumbs()
 
+    def reset_filters(self) -> None:
+        self._active_folder_filter = None
+        self.cmb_filter.blockSignals(True)
+        self.cmb_filter.setCurrentIndex(0)
+        self.cmb_filter.blockSignals(False)
+        self.txt_search.blockSignals(True)
+        self.txt_search.clear()
+        self.txt_search.blockSignals(False)
+
     def _emit_select_scope(self, checked: bool) -> None:
+        fmode = str(self.cmb_filter.currentData() or "all")
+        q_txt = self.txt_search.text().strip()
+        if fmode != "all" or q_txt:
+            for ent in list(self.thumb_list._entries):
+                if ent.checkable and ent.key:
+                    self.itemToggled.emit(ent.key, checked)
+            return
         if self._active_folder_filter is not None:
             self.groupToggled.emit(self._active_folder_filter, checked)
         else:
@@ -1031,6 +1074,7 @@ class PreviewPanel(QWidget):
         self._populating = True
         try:
             self._thumb_items_by_path.clear()
+            self._pixmap_lru.clear()
             self._all_entries.clear()
             self._all_rows_by_key.clear()
             self._thumb_specs.clear()
@@ -1057,7 +1101,9 @@ class PreviewPanel(QWidget):
             self.folder_table.hide()
             return
         self.btn_toggle_folder_table.show()
-        exact_h = min(156, 32 + group_count * 26 + 8)
+        row_h = max(26, self.folder_table.fontMetrics().height() + 10)
+        self.folder_table.verticalHeader().setDefaultSectionSize(row_h)
+        exact_h = min(180, 32 + group_count * row_h + 10)
         self.folder_table.setMinimumHeight(min(76, exact_h))
         self.folder_table.setMaximumHeight(exact_h)
         self.folder_table.setVisible(self.btn_toggle_folder_table.isChecked())
@@ -1142,6 +1188,9 @@ class PreviewPanel(QWidget):
         else:
             visible.sort(key=lambda e: e.orig_index)
 
+        for ent in self._all_entries:
+            ent.index = -1
+            ent.row_index = -1
         for idx, ent in enumerate(visible):
             ent.index = idx
 
@@ -1158,6 +1207,7 @@ class PreviewPanel(QWidget):
         self._populating = True
         try:
             self._thumb_items_by_path.clear()
+            self._pixmap_lru.clear()
             self._all_entries.clear()
             self._all_rows_by_key.clear()
             self._thumb_specs.clear()
@@ -1262,7 +1312,9 @@ class PreviewPanel(QWidget):
                 if g and g.checkable:
                     c0.setCheckState(Qt.CheckState.Checked if g.checked else Qt.CheckState.Unchecked)
                     self.folder_table.item(row, 1).setText(g.col_target)
+                    self.folder_table.item(row, 2).setText(g.col_keep)
                     self.folder_table.item(row, 3).setText(g.col_size)
+                    self.folder_table.item(row, 4).setText(g.col_notes)
             for chip in self._folder_chips:
                 g = grp_by_key.get(str(chip.property("group_key") or ""))
                 if g:
@@ -1274,8 +1326,8 @@ class PreviewPanel(QWidget):
                 self._all_rows_by_key[k] = it
                 ent = self._thumb_items_by_path.get(k)
                 if ent is not None:
-                    if it.checkable:
-                        ent.checked = bool(it.checked)
+                    ent.checkable = bool(it.checkable)
+                    ent.checked = bool(it.checked)
                     ent.star_rating = it.star_rating
                     ent.badge_text = it.badge_text
                     ent.badge_kind = it.badge_kind
@@ -1287,8 +1339,13 @@ class PreviewPanel(QWidget):
                 k = str(c0.data(Qt.ItemDataRole.UserRole))
                 it = by_key.get(k)
                 if it:
+                    flags = c0.flags()
                     if it.checkable:
+                        c0.setFlags(flags | Qt.ItemFlag.ItemIsUserCheckable)
                         c0.setCheckState(Qt.CheckState.Checked if it.checked else Qt.CheckState.Unchecked)
+                    else:
+                        c0.setFlags(flags & ~Qt.ItemFlag.ItemIsUserCheckable)
+                        c0.setCheckState(Qt.CheckState.Unchecked)
                     r_cell = self.item_table.item(row, 3)
                     if r_cell is not None:
                         r_cell.setText(it.rating_text)
@@ -1409,6 +1466,11 @@ class PreviewPanel(QWidget):
             },
         )
         dlg.exec()
+        if visible and 0 <= dlg._cur_index < len(visible):
+            target_ent = visible[dlg._cur_index]
+            self.thumb_list._set_focused_idx(target_ent.index)
+            if 0 <= target_ent.index < self.item_table.rowCount():
+                self.item_table.selectRow(target_ent.index)
 
     def _enqueue_visible_thumbs(self) -> None:
         if not self._all_entries or self.preview_stack.currentIndex() != 0:
@@ -1435,12 +1497,19 @@ class PreviewPanel(QWidget):
         pm = QPixmap()
         if pm.loadFromData(res.image_bytes) and pm.width() > 0 and pm.height() > 0:
             ent.pixmap = pm
+            self._pixmap_lru.pop(path_str, None)
+            self._pixmap_lru[path_str] = ent
+            while len(self._pixmap_lru) > 400:
+                _old_k, old_ent = self._pixmap_lru.popitem(last=False)
+                if old_ent is not ent:
+                    old_ent.pixmap = None
+                    self._thumb_requested_rows.discard(old_ent.orig_index)
             new_aspect = _clamp_aspect(pm.width() / pm.height())
             if abs(new_aspect - ent.aspect) > 0.03:
                 ent.aspect = new_aspect
                 if not self._reflow_timer.isActive():
                     self._reflow_timer.start()
-            else:
+            elif ent.index >= 0:
                 self.thumb_list.repaint_entry(ent.index)
 
     def _on_folder_item_changed(self, item: QTableWidgetItem) -> None:
@@ -1470,6 +1539,11 @@ class PreviewPanel(QWidget):
         ent = self.thumb_list.entry(entry_idx)
         if ent is not None and ent.key:
             self.itemRated.emit(ent.key, stars)
+
+    def _on_thumb_entry_inspect(self, entry_idx: int) -> None:
+        ent = self.thumb_list.entry(entry_idx)
+        if ent is not None and ent.key:
+            self.inspectRequested.emit(ent.key)
 
     def _on_thumb_entry_double_clicked(self, entry_idx: int) -> None:
         ent = self.thumb_list.entry(entry_idx)

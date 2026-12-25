@@ -677,18 +677,18 @@ if ($useSidecar) {
             $prevEap = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                [IO.File]::WriteAllLines($argFile, $slice, $utf8NoBom)
-                $etArgs = New-Object System.Collections.Generic.List[string]
-                $etArgs.Add('-charset'); $etArgs.Add('filename=UTF8')
-                $etArgs.Add('-P')
-                $etArgs.Add('-overwrite_original_in_place')
-                $etArgs.Add("-XMP:Rating=$star")
-                $etArgs.Add('-XMP-photoshop:SidecarForExtension=JPG')
-                $etArgs.Add('-XMP-dc:Format=image/jpeg')
-                $etArgs.Add('-m')
-                $etArgs.Add('-@'); $etArgs.Add($argFile)
-                [string[]]$argArr = $etArgs.ToArray()
-                $result = & $ExifToolPath @argArr 2>&1
+                [string[]]$argLines = @(
+                    '-charset', 'filename=UTF8',
+                    '-P',
+                    '-overwrite_original_in_place',
+                    "-XMP:Rating=$star",
+                    '-XMP-photoshop:SidecarForExtension=JPG',
+                    '-XMP-dc:Format=image/jpeg',
+                    '-m',
+                    '--'
+                ) + $slice
+                [IO.File]::WriteAllLines($argFile, $argLines, $utf8NoBom)
+                $result = & $ExifToolPath -@ $argFile 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Host (T 'JpgWriteFail' @($star, $i, ($i + $n - 1), ($result -join ' '))) -ForegroundColor Red
                     $failed += $n
@@ -766,19 +766,19 @@ if ($useSidecar) {
             $prevEap = $ErrorActionPreference
             try {
                 $ErrorActionPreference = 'Continue'
-                [IO.File]::WriteAllLines($argFile, $slice, $utf8NoBom)
-                $etArgs = New-Object System.Collections.Generic.List[string]
-                $etArgs.Add('-charset'); $etArgs.Add('filename=UTF8')
-                $etArgs.Add('-P')
-                $etArgs.Add('-overwrite_original_in_place')
-                $etArgs.Add("-XMP:Rating=$star")
-                $etArgs.Add("-EXIF:Rating=$star")
-                $etArgs.Add("-EXIF:RatingPercent=$pct")
-                $etArgs.Add("-IPTC:StarRating=$star")
-                $etArgs.Add('-m')
-                $etArgs.Add('-@'); $etArgs.Add($argFile)
-                [string[]]$argArr = $etArgs.ToArray()
-                $result = & $ExifToolPath @argArr 2>&1
+                [string[]]$argLines = @(
+                    '-charset', 'filename=UTF8',
+                    '-P',
+                    '-overwrite_original_in_place',
+                    "-XMP:Rating=$star",
+                    "-EXIF:Rating=$star",
+                    "-EXIF:RatingPercent=$pct",
+                    "-IPTC:StarRating=$star",
+                    '-m',
+                    '--'
+                ) + $slice
+                [IO.File]::WriteAllLines($argFile, $argLines, $utf8NoBom)
+                $result = & $ExifToolPath -@ $argFile 2>&1
                 if ($LASTEXITCODE -ne 0) {
                     Write-Host (T 'JpgWriteFail' @($star, $i, ($i + $n - 1), ($result -join ' '))) -ForegroundColor Red
                     $failed += $n

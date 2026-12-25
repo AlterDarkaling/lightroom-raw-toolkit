@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import unicodedata
 from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,10 @@ def _norm_key(folder: Path, base_lower: str) -> tuple[str, str]:
         resolved = str(folder.resolve())
     except OSError:
         resolved = str(folder)
-    return (os.path.normpath(resolved).rstrip("\\/").lower(), base_lower)
+    return (
+        unicodedata.normalize("NFC", os.path.normpath(resolved).rstrip("\\/").lower()),
+        unicodedata.normalize("NFC", base_lower),
+    )
 
 
 def _folder_rel_key(folder: Path, jpg_root: Path) -> str:
@@ -138,7 +142,7 @@ def scan_sync_plan(
                     try:
                         if datetime.fromtimestamp(p.stat().st_mtime).date() < cutoff:
                             continue
-                    except OSError:
+                    except (OSError, OverflowError, ValueError):
                         continue
             all_jpgs.append(p)
 
@@ -149,7 +153,7 @@ def scan_sync_plan(
 
     if not no_catalog and rating_source != "files" and all_jpgs:
         db_res = ratings_db.read_all_software_ratings(
-            photo_root=root,
+            photo_root=scan_root if not scan_root.is_relative_to(root) else root,
             explicit_catalog=explicit_catalog,
             pixcake_db_root=pixcake_db_root,
             pixpretty_db_root=pixpretty_db_root,
@@ -166,12 +170,23 @@ def scan_sync_plan(
         comp_scan: list[Path] = []
         seen_comp: set[Path] = set()
 
+        sib_dirs_cache: dict[Path, list[Path]] = {}
+
+        def _get_sib_raw_dirs(pdir: Path) -> list[Path]:
+            if not pair_sibling_dirs:
+                return []
+            cached = sib_dirs_cache.get(pdir)
+            if cached is None:
+                cached = platform_paths.find_sibling_dirs(pdir, "raw")
+                sib_dirs_cache[pdir] = cached
+            return cached
+
         for jpg in all_jpgs:
             key = _norm_key(jpg.parent, jpg.stem.lower())
             base_l = jpg.stem.lower()
             if db_ratings.get(key, 0) >= 1:
                 continue
-            sib_raw_dirs = platform_paths.find_sibling_dirs(jpg.parent, "raw") if pair_sibling_dirs else []
+            sib_raw_dirs = _get_sib_raw_dirs(jpg.parent)
             if sib_raw_dirs:
                 sib_best = max((db_ratings.get(_norm_key(sd, base_l), 0) for sd in sib_raw_dirs), default=0)
                 if sib_best >= 1:
@@ -216,11 +231,11 @@ def scan_sync_plan(
             comp_map = exif_bridge.get_file_rating_map(
                 comp_scan, exiftool_path=exiftool_path, progress_cb=progress_cb, cancel_flag=cancel_flag
             )
-            sib_parent_targets: dict[Path, list[Path]] = {}
+            sib_parent_targets: dict[Path, set[Path]] = {}
             if pair_sibling_dirs:
                 for jpg in all_jpgs:
-                    for sd in platform_paths.find_sibling_dirs(jpg.parent, "raw"):
-                        sib_parent_targets.setdefault(sd, []).append(jpg.parent)
+                    for sd in _get_sib_raw_dirs(jpg.parent):
+                        sib_parent_targets.setdefault(sd, set()).add(jpg.parent)
             for fp, r in comp_map.items():
                 if r < 1:
                     continue
@@ -270,8 +285,10 @@ def scan_sync_plan(
                 dir_files_cache2[jpg.parent] = {}
         dmap = dir_files_cache2[jpg.parent]
 
+        rel_base = root if jpg.resolve().is_relative_to(root) else scan_root
+        rel_str = str(jpg.resolve().relative_to(rel_base))
         if sidecar_only:
-            xmp_path = jpg.with_suffix(".xmp")
+            xmp_path = dmap.get(jpg.stem.lower() + ".xmp") or jpg.with_suffix(".xmp")
             exists_xmp = xmp_path.is_file()
             if exists_xmp:
                 belongs = exif_bridge.sidecar_belongs_to_companion(xmp_path, jpg, dmap)
@@ -284,10 +301,10 @@ def scan_sync_plan(
                     folder_stats[fkey].conflict_skip_count += 1
                     continue
                 inspect_targets.append(xmp_path)
-            candidates.append((jpg, fkey, str(jpg.relative_to(root)), xmp_path, True, exists_xmp, target_rating))
+            candidates.append((jpg, fkey, rel_str, xmp_path, True, exists_xmp, target_rating))
         else:
             inspect_targets.append(jpg)
-            candidates.append((jpg, fkey, str(jpg.relative_to(root)), jpg, False, False, target_rating))
+            candidates.append((jpg, fkey, rel_str, jpg, False, False, target_rating))
 
     existing_map: dict[Path, int] = {}
     if inspect_targets and not (cancel_flag and cancel_flag()):
@@ -398,9 +415,7 @@ def execute_sync_plan(
         return written, failed, None, log_path
 
     # Direct JPG write with centralized backup before mutation
-    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    backup_dir = Path(project_root) / "backups" / f"jpg_restore_{ts}"
-    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = logger.unique_timestamp_dir(Path(project_root) / "backups", "jpg_restore_")
     manifest = {
         "JpgRoot": str(plan.jpg_root),
         "CreatedAt": datetime.now().isoformat(),
@@ -411,6 +426,9 @@ def execute_sync_plan(
     by_rating: dict[int, list[Path]] = {}
     failed_count = 0
     for it in checked:
+        if cancel_flag and cancel_flag():
+            log_lines.append("CANCELLED BY USER DURING BACKUP")
+            break
         dest = backup_dir / Path(it.relative_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
         try:
@@ -422,16 +440,25 @@ def execute_sync_plan(
             failed_count += 1
             log_lines.append(f"[BACKUP FAIL] {it.jpg_path} :: {exc}")
 
-    fails = exif_bridge.write_ratings_to_jpgs(
-        by_rating, exiftool_path=et, progress_cb=progress_cb, cancel_flag=cancel_flag
-    )
+    written_holder = [0]
+
+    def _on_wr_prog(done: int, tot: int) -> None:
+        written_holder[0] = done
+        if progress_cb:
+            progress_cb(done, tot)
+
+    fails: list[tuple[Path, str]] = []
+    if not (cancel_flag and cancel_flag()) and by_rating:
+        fails = exif_bridge.write_ratings_to_jpgs(
+            by_rating, exiftool_path=et, progress_cb=_on_wr_prog, cancel_flag=cancel_flag
+        )
     failed_paths = {p for p, _ in fails}
     for p, msg in fails:
         failed_count += 1
         log_lines.append(f"[WRITE FAIL] {p} :: {msg}")
 
-    ready_count = sum(len(v) for v in by_rating.values())
-    written_count = max(0, ready_count - len(failed_paths))
+    attempted = written_holder[0] if (cancel_flag and cancel_flag()) else sum(len(v) for v in by_rating.values())
+    written_count = max(0, attempted - len(failed_paths))
     log_lines.append(f"Summary: written={written_count}, failed={failed_count}, backup={backup_dir}")
     log_path = logger.create_operation_log(project_root, "jpg_restore", log_lines)
     return written_count, failed_count, backup_dir, log_path
